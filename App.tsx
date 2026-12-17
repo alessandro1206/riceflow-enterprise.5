@@ -10,6 +10,7 @@ import CoreFinancePanel from './components/CoreFinancePanel';
 import PaymentsPanel from './components/PaymentsPanel';
 import ReportPanel from './components/ReportPanel';
 import MediaSettingsPanel from './components/MediaSettingsPanel';
+import UserManagementPanel from './components/UserManagementPanel';
 import LandingPage from './components/LandingPage';
 import LoginScreen from './components/LoginScreen';
 
@@ -33,6 +34,7 @@ export default function App() {
     }
   });
   const [hasLoadedCloud, setHasLoadedCloud] = useState(false);
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
   const syncTimeoutRef = useRef<number | null>(null);
 
   const handleLogout = () => {
@@ -59,9 +61,15 @@ export default function App() {
         if (res.status === 401) throw new Error('Unauthorized');
         return res.ok ? res.json() : null;
       }),
+      fetch(`${API_BASE}/api/finance/payments/pending`, { headers })
+        .then((res) => (res.ok ? res.json() : []))
+        .catch(() => []),
     ])
-      .then(([me, cloudState]) => {
+      .then(([me, cloudState, pending]) => {
         if (cancelled) return;
+        if (Array.isArray(pending)) {
+          setPendingPaymentsCount(pending.length);
+        }
         if (me?.role) {
           const normalized = String(me.role).toLowerCase() as UserRole;
           setUserRole(normalized);
@@ -132,6 +140,10 @@ export default function App() {
   if (view === 'login')
     return <LoginScreen onLogin={handleLoginSuccess} onBack={() => setView('landing')} />;
 
+  const totalGabahKg = Array.isArray(state?.piles)
+    ? state.piles.reduce((acc: number, p: any) => acc + (Number(p?.currentWeight) || 0), 0)
+    : 0;
+
   return (
     <Layout
       activeTab={activeTab}
@@ -141,9 +153,17 @@ export default function App() {
       userRole={userRole}
       username={username}
       onLogout={handleLogout}
+      totalGabahKg={totalGabahKg}
+      maxCapacityKg={100000}
+      pendingPaymentsCount={pendingPaymentsCount}
     >
       {activeTab === 'dashboard' && (
-        <Dashboard state={state} onNavigate={setActiveTab} userRole={userRole} />
+        <Dashboard
+          state={state}
+          onNavigate={setActiveTab}
+          userRole={userRole}
+          username={username}
+        />
       )}
       {activeTab === 'production' && <ProductionPanel state={state} setState={setState} />}
       {activeTab === 'trading' && <TradingPanel state={state} setState={setState} />}
@@ -155,6 +175,7 @@ export default function App() {
       {activeTab === 'media_settings' && (
         <MediaSettingsPanel mode="page" isAuthenticated={Boolean(token)} />
       )}
+      {activeTab === 'users' && userRole === 'admin' && <UserManagementPanel />}
     </Layout>
   );
 }

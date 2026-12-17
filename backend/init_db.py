@@ -1,7 +1,19 @@
 from app import app
 from extensions import db
-from models import Purchase, Sale, Expense, InventoryLog
+from models import (
+    User,
+    SystemState,
+    BrandSettings,
+    Inventory,
+    ProductionBook,
+    Journal,
+    AILog,
+    Purchase,
+    Sale,
+    Expense,
+    InventoryLog,
+)
 
 with app.app_context():
     db.create_all()
-    print("Core Financial ERP tables created successfully!")
+    print("All RiceFlow Enterprise & BrandSettings tables created successfully!")

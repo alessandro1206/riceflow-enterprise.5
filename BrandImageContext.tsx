@@ -93,6 +93,9 @@ export async function compressImageFile(
   if (!file.type.startsWith('image/')) {
     throw new Error('File yang dipilih bukan gambar yang valid.');
   }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Ukuran file gambar terlalu besar (maksimal 5 MB).');
+  }
 
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify, send_file
-from flask_jwt_extended import jwt_required, get_jwt_identity
+from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from functools import wraps
+import math
 import os
 import re
 import json
@@ -54,6 +55,18 @@ def _is_valid_image_src(val):
     return bool(_DATA_URI_IMG_RE.match(cleaned))
 
 
+def _safe_number(val, min_val=0.0, max_val=1e12, default=0.0):
+    if val is None or val == '':
+        return default
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num) or num < min_val or num > max_val:
+        return None
+    return num
+
+
 def _parse_date(date_str):
     if not date_str:
         return None
@@ -74,7 +87,9 @@ def role_required(*allowed_roles):
         @jwt_required()
         def wrapper(*args, **kwargs):
             identity = get_jwt_identity()
-            user_role = identity.get('role', '').lower() if isinstance(identity, dict) else ''
+            claims = get_jwt()
+            raw_role = claims.get('role') or (identity.get('role') if isinstance(identity, dict) else '')
+            user_role = str(raw_role or '').lower()
             if user_role not in normalized_allowed:
                 return jsonify({'error': 'Forbidden: insufficient role'}), 403
             return fn(*args, **kwargs)
@@ -180,12 +195,16 @@ def save_brand_images():
             return jsonify({'error': f'Invalid or oversized image source for {key}'}), 400
         sanitized[key] = value.strip()
 
+    serialized = json.dumps(sanitized)
+    if len(serialized.encode('utf-8')) > 3_500_000:
+        return jsonify({'error': 'Total payload gambar melebihi batas maksimum 3.5 MB'}), 413
+
     record = BrandSettings.query.first()
     if not record:
-        record = BrandSettings(images_json=json.dumps(sanitized))
+        record = BrandSettings(images_json=serialized)
         db.session.add(record)
     else:
-        record.images_json = json.dumps(sanitized)
+        record.images_json = serialized
 
     db.session.commit()
     return jsonify({'success': True, 'images': sanitized})
@@ -300,7 +319,7 @@ Return a pure JSON object (no markdown, no backticks) with:
         log = AILog(action="System Error", details=str(e))
         db.session.add(log)
         db.session.commit()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify({'success': False, 'error': 'Gagal memproses data timbangan.'}), 500
 
 
 # ==========================================
@@ -311,23 +330,38 @@ Return a pure JSON object (no markdown, no backticks) with:
 def handle_purchases():
     if request.method == 'POST':
         data = request.get_json(silent=True) or {}
-        if not data.get('supplier_name'):
-            return jsonify({'error': 'supplier_name is required'}), 400
+        supplier_name = str(data.get('supplier_name') or '').strip()
+        if not supplier_name or len(supplier_name) > 100:
+            return jsonify({'error': 'supplier_name wajib diisi (maks 100 karakter)'}), 400
         try:
             due_date = _parse_date(data.get('due_date'))
         except ValueError:
             return jsonify({'error': 'Invalid due_date format (expected YYYY-MM-DD)'}), 400
 
+        qty_kg = _safe_number(data.get('qty_kg'), min_val=0.0001)
+        price_per_kg = _safe_number(data.get('price_per_kg'), min_val=0.0)
+        dpp = _safe_number(data.get('dpp'), min_val=0.0, default=0.0)
+        ppn = _safe_number(data.get('ppn'), min_val=0.0, default=0.0)
+        if qty_kg is None or price_per_kg is None or dpp is None or ppn is None:
+            return jsonify({'error': 'Nilai qty_kg, price_per_kg, dpp, atau ppn tidak valid'}), 400
+
+        computed_total = round(qty_kg * price_per_kg, 2)
+        total_amount = _safe_number(data.get('total_amount'), min_val=0.0, default=computed_total)
+        if total_amount is None:
+            return jsonify({'error': 'Nilai total_amount tidak valid'}), 400
+        if computed_total > 0 and total_amount <= 0:
+            total_amount = computed_total
+
         purchase = Purchase(
-            supplier_name=data.get('supplier_name'),
-            item_name=data.get('item_name'),
-            qty_kg=float(data.get('qty_kg') or 0),
-            price_per_kg=float(data.get('price_per_kg') or 0),
-            dpp=float(data.get('dpp') or 0),
-            ppn=float(data.get('ppn') or 0),
-            total_amount=float(data.get('total_amount') or 0),
-            payment_status=data.get('payment_status', 'DP'),
-            check_number=data.get('check_number', ''),
+            supplier_name=supplier_name,
+            item_name=str(data.get('item_name') or 'Gabah')[:100],
+            qty_kg=qty_kg,
+            price_per_kg=price_per_kg,
+            dpp=dpp,
+            ppn=ppn,
+            total_amount=total_amount,
+            payment_status=str(data.get('payment_status') or 'DP')[:50],
+            check_number=str(data.get('check_number') or '')[:50],
             due_date=due_date
         )
         db.session.add(purchase)
@@ -343,30 +377,46 @@ def handle_purchases():
 def handle_sales():
     if request.method == 'POST':
         data = request.get_json(silent=True) or {}
-        if not data.get('customer_name'):
-            return jsonify({'error': 'customer_name is required'}), 400
+        customer_name = str(data.get('customer_name') or '').strip()
+        if not customer_name or len(customer_name) > 100:
+            return jsonify({'error': 'customer_name wajib diisi (maks 100 karakter)'}), 400
         try:
             due_date = _parse_date(data.get('due_date'))
         except ValueError:
             return jsonify({'error': 'Invalid due_date format (expected YYYY-MM-DD)'}), 400
 
-        qty_zak = int(data.get('qty_zak') or 0)
-        kg_per_zak = float(data.get('kg_per_zak') or 25.0)
-        total_kg = float(data.get('total_kg') or (qty_zak * kg_per_zak))
-        price_per_kg = float(data.get('price_per_kg') or 0)
+        qty_zak_num = _safe_number(data.get('qty_zak'), min_val=1.0)
+        kg_per_zak = _safe_number(data.get('kg_per_zak'), min_val=0.1, default=25.0)
+        price_per_kg = _safe_number(data.get('price_per_kg'), min_val=0.0, default=0.0)
+        dpp = _safe_number(data.get('dpp'), min_val=0.0, default=0.0)
+        ppn = _safe_number(data.get('ppn'), min_val=0.0, default=0.0)
+        if qty_zak_num is None or kg_per_zak is None or price_per_kg is None or dpp is None or ppn is None:
+            return jsonify({'error': 'Nilai qty_zak, kg_per_zak, atau harga tidak valid'}), 400
+
+        qty_zak = int(qty_zak_num)
+        total_kg = _safe_number(data.get('total_kg'), min_val=0.1, default=qty_zak * kg_per_zak)
+        if total_kg is None:
+            return jsonify({'error': 'Nilai total_kg tidak valid'}), 400
+        total_amount = _safe_number(
+            data.get('total_amount'),
+            min_val=0.0,
+            default=round(total_kg * price_per_kg, 2),
+        )
+        if total_amount is None:
+            return jsonify({'error': 'Nilai total_amount tidak valid'}), 400
 
         sale = Sale(
-            customer_name=data.get('customer_name'),
-            brand_name=data.get('brand_name'),
+            customer_name=customer_name,
+            brand_name=str(data.get('brand_name') or 'Beras Busur')[:100],
             qty_zak=qty_zak,
             kg_per_zak=kg_per_zak,
             total_kg=total_kg,
             price_per_kg=price_per_kg,
-            dpp=float(data.get('dpp') or 0),
-            ppn=float(data.get('ppn') or 0),
-            total_amount=float(data.get('total_amount') or 0),
-            payment_status=data.get('payment_status', 'Piutang'),
-            check_number=data.get('check_number', ''),
+            dpp=dpp,
+            ppn=ppn,
+            total_amount=total_amount,
+            payment_status=str(data.get('payment_status') or 'Piutang')[:50],
+            check_number=str(data.get('check_number') or '')[:50],
             due_date=due_date
         )
         db.session.add(sale)
@@ -382,13 +432,17 @@ def handle_sales():
 def handle_expenses():
     if request.method == 'POST':
         data = request.get_json(silent=True) or {}
-        if not data.get('description'):
-            return jsonify({'error': 'description is required'}), 400
+        description = str(data.get('description') or '').strip()
+        if not description or len(description) > 255:
+            return jsonify({'error': 'description wajib diisi (maks 255 karakter)'}), 400
+        amount = _safe_number(data.get('amount'), min_val=0.01)
+        if amount is None:
+            return jsonify({'error': 'Nominal pengeluaran harus lebih besar dari 0'}), 400
         expense = Expense(
-            category=data.get('category', 'Lain-lain'),
-            description=data.get('description'),
-            payment_type=data.get('payment_type', 'Tunai'),
-            amount=float(data.get('amount') or 0)
+            category=str(data.get('category') or 'Lain-lain')[:100],
+            description=description,
+            payment_type=str(data.get('payment_type') or 'Tunai')[:50],
+            amount=amount
         )
         db.session.add(expense)
         db.session.commit()
@@ -614,9 +668,9 @@ def ask_ai():
             db.session.add(AILog(action="Ask RiceFlow AI", details=f"Q: {user_query} | A: {ai_text[:50]}..."))
             db.session.commit()
             return jsonify({'success': True, 'answer': ai_text})
-        return jsonify({'error': f"Gemini API Error: {resp_data}"}), 502
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': 'Layanan AI sedang tidak tersedia.'}), 502
+    except Exception:
+        return jsonify({'error': 'Gagal menghubungi layanan AI. Coba lagi nanti.'}), 500
 
 
 # ==========================================
@@ -631,8 +685,10 @@ def handle_users():
         password = data.get('password') or ''
         role = (data.get('role') or 'operator').lower()
 
-        if not username or not password:
-            return jsonify({'error': 'username and password are required'}), 400
+        if len(username) < 3 or len(username) > 50:
+            return jsonify({'error': 'Username harus 3–50 karakter.'}), 400
+        if len(password) < 8:
+            return jsonify({'error': 'Password minimal 8 karakter.'}), 400
         if role not in VALID_ROLES:
             return jsonify({'error': f'Invalid role. Must be one of: {VALID_ROLES}'}), 400
         if User.query.filter_by(username=username).first():

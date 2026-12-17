@@ -15,16 +15,28 @@ export interface LogisticsEvent {
   end: Date;
 }
 
-export default function TradingCalendar() {
+interface TradingCalendarProps {
+  state?: any;
+  setState?: React.Dispatch<React.SetStateAction<any>>;
+}
+
+function parseEvents(raw: any[]): LogisticsEvent[] {
+  return raw.map((ev: any) => ({
+    ...ev,
+    start: new Date(ev.start),
+    end: new Date(ev.end),
+  }));
+}
+
+export default function TradingCalendar({ state, setState }: TradingCalendarProps) {
   const [events, setEvents] = useState<LogisticsEvent[]>(() => {
+    if (Array.isArray(state?.logisticsEvents) && state.logisticsEvents.length > 0) {
+      return parseEvents(state.logisticsEvents);
+    }
     try {
       const saved = localStorage.getItem('rf_logistics_events');
       if (saved) {
-        return JSON.parse(saved).map((ev: any) => ({
-          ...ev,
-          start: new Date(ev.start),
-          end: new Date(ev.end),
-        }));
+        return parseEvents(JSON.parse(saved));
       }
     } catch {
       // ignore corrupted storage
@@ -40,6 +52,12 @@ export default function TradingCalendar() {
       },
     ];
   });
+
+  React.useEffect(() => {
+    if (Array.isArray(state?.logisticsEvents) && state.logisticsEvents.length > 0) {
+      setEvents(parseEvents(state.logisticsEvents));
+    }
+  }, [state?.logisticsEvents]);
   const [showModal, setShowModal] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
 
@@ -67,7 +85,15 @@ export default function TradingCalendar() {
 
     const nextEvents = [...events, newEvent];
     setEvents(nextEvents);
-    localStorage.setItem('rf_logistics_events', JSON.stringify(nextEvents));
+    const serialized = nextEvents.map((ev) => ({
+      ...ev,
+      start: ev.start instanceof Date ? ev.start.toISOString() : ev.start,
+      end: ev.end instanceof Date ? ev.end.toISOString() : ev.end,
+    }));
+    localStorage.setItem('rf_logistics_events', JSON.stringify(serialized));
+    if (setState) {
+      setState((prev: any) => ({ ...prev, logisticsEvents: serialized }));
+    }
     setShowModal(false);
 
     setNopol('');

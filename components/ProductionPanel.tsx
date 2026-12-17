@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import * as Lucide from 'lucide-react';
-import { fCurrency } from '../config';
+import { API_BASE, fCurrency, getAuthHeaders } from '../config';
 
 export default function ProductionPanel({ state, setState }: { state: any; setState: any }) {
   const [tab, setTab] = useState<'timbangan' | 'giling' | 'biaya' | 'stok'>('timbangan');
@@ -44,6 +44,24 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
       { accountId: '12001', debit: total, credit: 0 },
       { accountId: '21001', debit: 0, credit: total },
     ]);
+
+    // Non-blocking sync to CoreTax Finance Purchases table when authenticated
+    if (localStorage.getItem('jwt_token')) {
+      fetch(`${API_BASE}/api/finance/purchases`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          supplier_name: wb.sup.trim(),
+          item_name: `Gabah Pile ${wb.pile}${wb.plate ? ` (${wb.plate})` : ''}`,
+          qty_kg: net,
+          price_per_kg: wb.price,
+          total_amount: total,
+          payment_status: 'DP',
+        }),
+      }).catch(() => {
+        // Ignore offline or operator-only 403 silently; operational state is already saved
+      });
+    }
 
     setWb({ plate: '', sup: '', gross: 0, tare: 0, price: 6000, pile: 'A' });
     alert('Gabah Masuk Tercatat!');
@@ -143,6 +161,28 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
       { accountId: exp.cat, debit: exp.amount, credit: 0 },
       { accountId: '11001', debit: 0, credit: exp.amount },
     ]);
+
+    // Non-blocking sync to CoreTax Finance Expenses table when authenticated
+    if (localStorage.getItem('jwt_token')) {
+      const categoryMap: Record<string, string> = {
+        '61001': 'PLN/Solar Kilang',
+        '61002': 'Ongkos Kuli / Gaji Borongan',
+        '61003': 'Maintenance Mesin',
+      };
+      fetch(`${API_BASE}/api/finance/expenses`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          category: categoryMap[exp.cat] || 'Operasional Pabrik',
+          description: exp.desc.trim(),
+          payment_type: 'Tunai',
+          amount: exp.amount,
+        }),
+      }).catch(() => {
+        // Ignore offline or operator-only 403 silently
+      });
+    }
+
     setExp({ desc: '', amount: 0, cat: '61001' });
     alert('Biaya Operasional Tercatat!');
   };

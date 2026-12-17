@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import * as Lucide from 'lucide-react';
 import TradingCalendar from './TradingCalendar';
+import { API_BASE, getAuthHeaders } from '../config';
 
-export default function TradingPanel({ state: _state, setState }: { state: any; setState: any }) {
+export default function TradingPanel({ state, setState }: { state: any; setState: any }) {
+  const [syncToCoreTax, setSyncToCoreTax] = useState(true);
+  const [syncBanner, setSyncBanner] = useState('');
   const [formData, setFormData] = useState({
     noSj: `SJ-${Date.now().toString().slice(-6)}`,
     customer: '',
@@ -14,7 +17,7 @@ export default function TradingPanel({ state: _state, setState }: { state: any; 
     items: [{ id: 1, name: 'Beras Premium', qty: 0, unit: 'Sak', weight: 25 }],
   });
 
-  const handleSaveAndPrint = () => {
+  const handleSaveAndPrint = async () => {
     if (formData.customer.trim()) {
       setState((prev: any) => ({
         ...prev,
@@ -32,6 +35,39 @@ export default function TradingPanel({ state: _state, setState }: { state: any; 
           },
         ],
       }));
+
+      // Non-blocking sync to CoreTax Finance sales table when enabled and authenticated
+      const token = localStorage.getItem('jwt_token');
+      const totalSak = formData.items.reduce((a, it) => a + (Number(it.qty) || 0), 0);
+      const totalKg = formData.items.reduce(
+        (a, it) => a + (Number(it.qty) || 0) * (Number(it.weight) || 25),
+        0
+      );
+      if (syncToCoreTax && token && totalSak > 0) {
+        try {
+          const primaryItem = formData.items[0];
+          const res = await fetch(`${API_BASE}/api/finance/sales`, {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({
+              customer_name: formData.customer.trim(),
+              brand_name: primaryItem?.name || 'Beras Busur',
+              qty_zak: totalSak,
+              kg_per_zak: Number(primaryItem?.weight) || 25,
+              total_kg: totalKg,
+              price_per_kg: 0,
+              total_amount: 0,
+              payment_status: 'Piutang',
+              check_number: formData.noSj,
+            }),
+          });
+          if (res.ok) {
+            setSyncBanner(`Surat Jalan ${formData.noSj} tersinkron ke CoreTax Finance.`);
+          }
+        } catch {
+          // Keep print & local state sync working cleanly even if backend is offline
+        }
+      }
     }
     window.print();
   };
@@ -48,19 +84,46 @@ export default function TradingPanel({ state: _state, setState }: { state: any; 
             Jadwal armada dan pembuatan Surat Jalan pengiriman barang
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleSaveAndPrint}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand-800 hover:bg-brand-900 text-white rounded-md font-bold text-body-bold shadow-sm transition-colors click-squish w-fit"
-        >
-          <Lucide.Printer className="w-4 h-4" /> CETAK PDF / SURAT JALAN
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-2 text-caption-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={syncToCoreTax}
+              onChange={(e) => setSyncToCoreTax(e.target.checked)}
+              className="rounded border-neutral-300 text-brand-700 focus:ring-brand-600"
+            />
+            <span>Sinkron ke CoreTax</span>
+          </label>
+          <button
+            type="button"
+            onClick={handleSaveAndPrint}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand-800 hover:bg-brand-900 text-white rounded-md font-bold text-body-bold shadow-sm transition-colors click-squish w-fit"
+          >
+            <Lucide.Printer className="w-4 h-4" /> CETAK PDF / SURAT JALAN
+          </button>
+        </div>
       </header>
+
+      {syncBanner && (
+        <div className="print:hidden rounded-lg border border-success-200 bg-success-50 dark:bg-success-900/30 dark:border-success-800 px-4 py-2.5 text-caption-bold text-success-700 dark:text-success-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <Lucide.CheckCircle2 className="w-4 h-4 shrink-0" />
+            {syncBanner}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSyncBanner('')}
+            className="p-0.5 hover:bg-black/5 rounded"
+          >
+            <Lucide.X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 print:block">
         {/* Calendar */}
         <div className="xl:col-span-12 print:hidden">
-          <TradingCalendar />
+          <TradingCalendar state={state} setState={setState} />
         </div>
 
         {/* Left: Form Input */}

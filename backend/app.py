@@ -1,6 +1,7 @@
 import os
 import secrets
-from flask import Flask
+import uuid
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
 from dotenv import load_dotenv
@@ -14,7 +15,13 @@ load_dotenv()
 
 app = Flask(__name__)
 
-cors_origins_env = os.environ.get('CORS_ORIGINS', 'http://localhost:3000,http://localhost:5173')
+# Enforce hard 5 MB request body limit for safe file/image uploads
+app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024
+
+cors_origins_env = os.environ.get(
+    'CORS_ORIGINS',
+    'http://localhost:3000,http://localhost:5173,https://pp-bumi-mas-tau.vercel.app',
+)
 allowed_origins = [origin.strip() for origin in cors_origins_env.split(',') if origin.strip()]
 CORS(app, resources={r"/api/*": {"origins": allowed_origins}})
 
@@ -43,6 +50,31 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(routes_bp)
 
 
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    if request.is_secure or os.environ.get('FLASK_ENV') == 'production':
+        response.headers.setdefault(
+            'Strict-Transport-Security',
+            'max-age=31536000; includeSubDomains',
+        )
+    return response
+
+
+@app.errorhandler(413)
+def handle_payload_too_large(_error):
+    return jsonify({'error': 'Ukuran data/file terlalu besar (maksimal 5 MB).'}), 413
+
+
+@app.errorhandler(500)
+def handle_internal_error(error):
+    ref_id = f"REF-{uuid.uuid4().hex[:8].upper()}"
+    app.logger.exception("Unhandled server error [%s]: %s", ref_id, error)
+    return jsonify({'error': 'Terjadi kesalahan internal server.', 'reference': ref_id}), 500
+
+
 def initialize_database():
     with app.app_context():
         db.create_all()
@@ -56,7 +88,11 @@ def initialize_database():
             print("Please change this password immediately after first login.")
 
 
-if __name__ == '__main__':
+# Ensure tables (including brand_settings) exist on WSGI import (e.g. PythonAnywhere)
+if os.environ.get('SKIP_DB_INIT', '').lower() != 'true':
     initialize_database()
+
+
+if __name__ == '__main__':
     is_debug = os.environ.get('FLASK_DEBUG', 'false').lower() == 'true'
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)), debug=is_debug)
