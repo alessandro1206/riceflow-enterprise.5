@@ -1,1 +1,0 @@
-const { app } = require('electron'); console.log('App in test script:', typeof app); app.quit();

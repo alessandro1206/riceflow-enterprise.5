@@ -30,6 +30,16 @@ class SystemState(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     state_json = db.Column(db.Text, nullable=False)
 
+
+class BrandSettings(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    images_json = db.Column(db.Text, nullable=False, default='{}')
+    updated_at = db.Column(
+        db.DateTime,
+        default=datetime.datetime.utcnow,
+        onupdate=datetime.datetime.utcnow,
+    )
+
 class Inventory(db.Model):
     id = db.Column(db.String(100), primary_key=True)
     item_name = db.Column(db.String(100), nullable=False)

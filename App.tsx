@@ -1,105 +1,160 @@
-import React, { useState, useEffect } from 'react';
-import Layout from './components/Layout.tsx';
-import { Dashboard } from './components/Dashboard.tsx';
-import { ProductionPanel } from './components/ProductionPanel.tsx';
-import { TradingPanel } from './components/TradingPanel.tsx';
-import { DirectSalesPanel } from './components/DirectSalesPanel.tsx';
-import { FinancePanel } from './components/FinancePanel.tsx';
-import { Login } from './components/Login.tsx';
-import { CRMPanel } from './components/CRMPanel.tsx';
-import { ExpensePanel } from './components/ExpensePanel.tsx';
-import { BusinessState, JournalLine, JournalEntry } from './types.ts';
-import { OpenClawDashboard } from './components/OpenClawDashboard.tsx';
-import { CoreFinancialDashboard } from './components/CoreFinancialDashboard.tsx';
-
-const INITIAL_STATE: BusinessState = {
-  piles: [], inventory: [], masterSuppliers: [], masterCustomers: [], purchaseBook: [], productionBook: [], salesBook: [], directSalesBook: [], expenseBook: [], accounts: [], journal: []
-};
+import React, { useState, useEffect, useRef } from 'react';
+import { API_BASE, INITIAL_STATE, UserRole } from './config';
+import Layout from './components/Layout';
+import Dashboard from './components/Dashboard';
+import ProductionPanel from './components/ProductionPanel';
+import TradingPanel from './components/TradingPanel';
+import AccountingPanel from './components/AccountingPanel';
+import AskRiceFlowPanel from './components/AskRiceFlowPanel';
+import CoreFinancePanel from './components/CoreFinancePanel';
+import PaymentsPanel from './components/PaymentsPanel';
+import ReportPanel from './components/ReportPanel';
+import MediaSettingsPanel from './components/MediaSettingsPanel';
+import LandingPage from './components/LandingPage';
+import LoginScreen from './components/LoginScreen';
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(localStorage.getItem('jwt_token'));
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('jwt_token'));
+  const [view, setView] = useState<'landing' | 'login' | 'app'>(() =>
+    localStorage.getItem('jwt_token') ? 'app' : 'landing'
+  );
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [state, setState] = useState<BusinessState>(INITIAL_STATE);
-  const [isLoading, setIsLoading] = useState(false);
-
-  // Load state from PythonAnywhere on mount IF authenticated
-  useEffect(() => {
-    if (!token) return;
-    setIsLoading(true);
-    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    fetch(`${API_URL}/api/state`, {
-      headers: { 'Authorization': `Bearer ${token}` }
-    })
-      .then(res => {
-        if(res.status === 401) {
-           setToken(null);
-           localStorage.removeItem('jwt_token');
-           throw new Error('Unauthorized');
-        }
-        return res.json();
-      })
-      .then(data => {
-        if (data) setState(data);
-        setIsLoading(false);
-      })
-      .catch(err => {
-        console.error("Failed to load from cloud", err);
-        setIsLoading(false);
-      });
-  }, [token]);
-
-  // Save state to PythonAnywhere on change
-  useEffect(() => {
-    if (isLoading || !token || state === INITIAL_STATE) return; 
-    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    fetch(`${API_URL}/api/state`, {
-      method: 'POST',
-      headers: { 
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}` 
-      },
-      body: JSON.stringify(state)
-    }).catch(err => console.error("Failed to sync to cloud", err));
-  }, [state, isLoading, token]);
-
-  const handleLoginSuccess = (newToken: string) => {
-    localStorage.setItem('jwt_token', newToken);
-    setToken(newToken);
-  };
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('rf_dark') === 'true');
+  const [userRole, setUserRole] = useState<UserRole>(
+    () => (localStorage.getItem('rf_role') as UserRole) || 'operator'
+  );
+  const [username, setUsername] = useState(() => localStorage.getItem('rf_username') || 'User');
+  const [state, setState] = useState(() => {
+    try {
+      const saved = localStorage.getItem('riceflow_v10');
+      return saved ? JSON.parse(saved) : INITIAL_STATE;
+    } catch {
+      return INITIAL_STATE;
+    }
+  });
+  const [hasLoadedCloud, setHasLoadedCloud] = useState(false);
+  const syncTimeoutRef = useRef<number | null>(null);
 
   const handleLogout = () => {
     localStorage.removeItem('jwt_token');
+    localStorage.removeItem('rf_role');
+    localStorage.removeItem('rf_username');
     setToken(null);
+    setHasLoadedCloud(false);
+    setView('landing');
   };
 
-  const addJournalEntry = (desc: string, lines: JournalLine[]) => {
-    const newEntry: JournalEntry = { id: `JRN-${Date.now()}`, date: new Date().toISOString().split('T')[0], description: desc, lines };
-    setState(prev => ({ ...prev, journal: [...prev.journal, newEntry] }));
+  // Fetch authoritative user identity & cloud state when authenticated
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    const headers = { Authorization: `Bearer ${token}` };
+
+    Promise.all([
+      fetch(`${API_BASE}/api/auth/me`, { headers }).then(async (res) => {
+        if (res.status === 401) throw new Error('Unauthorized');
+        return res.ok ? res.json() : null;
+      }),
+      fetch(`${API_BASE}/api/state`, { headers }).then(async (res) => {
+        if (res.status === 401) throw new Error('Unauthorized');
+        return res.ok ? res.json() : null;
+      }),
+    ])
+      .then(([me, cloudState]) => {
+        if (cancelled) return;
+        if (me?.role) {
+          const normalized = String(me.role).toLowerCase() as UserRole;
+          setUserRole(normalized);
+          localStorage.setItem('rf_role', normalized);
+        }
+        if (me?.username) {
+          setUsername(me.username);
+          localStorage.setItem('rf_username', me.username);
+        }
+        if (cloudState && typeof cloudState === 'object') {
+          setState(cloudState);
+        }
+        setHasLoadedCloud(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err?.message === 'Unauthorized') {
+          handleLogout();
+        } else {
+          setHasLoadedCloud(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Persist local cache & debounce cloud sync
+  useEffect(() => {
+    localStorage.setItem('riceflow_v10', JSON.stringify(state));
+    if (!token || !hasLoadedCloud) return;
+
+    if (syncTimeoutRef.current) {
+      window.clearTimeout(syncTimeoutRef.current);
+    }
+    syncTimeoutRef.current = window.setTimeout(() => {
+      fetch(`${API_BASE}/api/state`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(state),
+      }).catch((err) => console.error('Failed to sync state:', err));
+    }, 500);
+
+    return () => {
+      if (syncTimeoutRef.current) {
+        window.clearTimeout(syncTimeoutRef.current);
+      }
+    };
+  }, [state, token, hasLoadedCloud]);
+
+  useEffect(() => {
+    localStorage.setItem('rf_dark', String(darkMode));
+    document.documentElement.classList.toggle('dark', view === 'app' && darkMode);
+  }, [darkMode, view]);
+
+  const handleLoginSuccess = (t: string, role: UserRole, user: string) => {
+    setToken(t);
+    setUserRole(role);
+    setUsername(user);
+    setView('app');
   };
 
-  const onMillingSubmit = (inputs: any[], outputs: any[]) => { /* logic maintained */ };
-  const onSaleSubmit = (order: any, isTrading: boolean) => { /* logic maintained */ };
-
-  if (!token) {
-    return <Login onLoginSuccess={handleLoginSuccess} />;
-  }
-
-  if (isLoading) return <div className="flex h-screen items-center justify-center bg-slate-50 font-bold text-slate-500">Memuat Sistem ERP Cloud...</div>;
+  if (view === 'landing') return <LandingPage onGetStarted={() => setView('login')} />;
+  if (view === 'login')
+    return <LoginScreen onLogin={handleLoginSuccess} onBack={() => setView('landing')} />;
 
   return (
-    <Layout activeTab={activeTab} setActiveTab={setActiveTab}>
-      <div className="absolute top-4 right-4 z-50">
-         <button onClick={handleLogout} className="bg-red-100 text-red-600 px-4 py-2 rounded-xl text-sm font-bold hover:bg-red-200">Logout</button>
-      </div>
-      {activeTab === 'dashboard' && <Dashboard state={state} setActiveTab={setActiveTab} />}
-      {activeTab === 'crm' && <CRMPanel state={state} setState={setState} />}
-      {activeTab === 'production' && <ProductionPanel state={state} onMillingSubmit={onMillingSubmit} onAddExpense={()=>{}} />}
-      {activeTab === 'direct_sales' && <DirectSalesPanel state={state} onSaleSubmit={(order: any) => onSaleSubmit(order, false)} />}
-      {activeTab === 'trading' && <TradingPanel state={state} onSaleSubmit={(order: any) => onSaleSubmit(order, true)} />}
-      {activeTab === 'expenses' && <ExpensePanel state={state} setState={setState} />}
-      {activeTab === 'finance' && <FinancePanel state={state} />}
-      {activeTab === 'openclaw' && <OpenClawDashboard />}
-      {activeTab === 'core_finance' && <CoreFinancialDashboard />}
+    <Layout
+      activeTab={activeTab}
+      setActiveTab={setActiveTab}
+      darkMode={darkMode}
+      setDarkMode={setDarkMode}
+      userRole={userRole}
+      username={username}
+      onLogout={handleLogout}
+    >
+      {activeTab === 'dashboard' && (
+        <Dashboard state={state} onNavigate={setActiveTab} userRole={userRole} />
+      )}
+      {activeTab === 'production' && <ProductionPanel state={state} setState={setState} />}
+      {activeTab === 'trading' && <TradingPanel state={state} setState={setState} />}
+      {activeTab === 'accounting' && <AccountingPanel />}
+      {activeTab === 'core_finance' && <CoreFinancePanel />}
+      {activeTab === 'ask-riceflow' && <AskRiceFlowPanel />}
+      {activeTab === 'reports' && <ReportPanel />}
+      {activeTab === 'payments' && <PaymentsPanel />}
+      {activeTab === 'media_settings' && (
+        <MediaSettingsPanel mode="page" isAuthenticated={Boolean(token)} />
+      )}
     </Layout>
   );
 }

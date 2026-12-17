@@ -1,128 +1,742 @@
-
 import React, { useState } from 'react';
-import { Building2, Scale, RefreshCcw, Package, Wallet, Plus, Trash2, Combine, PackageOpen } from 'lucide-react';
+import * as Lucide from 'lucide-react';
+import { fCurrency } from '../config';
 
-export const ProductionPanel = ({ state, onMillingSubmit, onAddExpense }: any) => {
-  const [activeTab, setActiveTab] = useState('giling');
+export default function ProductionPanel({ state, setState }: { state: any; setState: any }) {
+  const [tab, setTab] = useState<'timbangan' | 'giling' | 'biaya' | 'stok'>('timbangan');
   const [millInputs, setMillInputs] = useState([{ pileId: 'A', weight: 0 }]);
   const [millOutputs, setMillOutputs] = useState([{ productId: 'p1', weight: 0 }]);
+  const [wb, setWb] = useState({ plate: '', sup: '', gross: 0, tare: 0, price: 6000, pile: 'A' });
+  const [exp, setExp] = useState({ desc: '', amount: 0, cat: '61001' });
 
-  const addInput = () => {
-    if(millInputs.length < 15) setMillInputs([...millInputs, { pileId: 'A', weight: 0 }]);
+  const piles = Array.isArray(state?.piles) ? state.piles : [];
+  const inventory = Array.isArray(state?.inventory) ? state.inventory : [];
+  const totalGabah = piles.reduce((acc: number, p: any) => acc + (p.currentWeight || 0), 0);
+
+  const addJournal = (desc: string, lines: any[]) => {
+    const entry = {
+      id: `JRN-${Date.now()}`,
+      date: new Date().toISOString().split('T')[0],
+      description: desc,
+      lines,
+    };
+    setState((prev: any) => ({ ...prev, journal: [...(prev.journal || []), entry] }));
   };
 
-  const addOutput = () => {
-    setMillOutputs([...millOutputs, { productId: 'p1', weight: 0 }]);
+  const handleTimbangan = () => {
+    const net = wb.gross - wb.tare;
+    if (net <= 0) return alert('Netto tidak valid!');
+    if (!wb.sup.trim()) return alert('Nama petani/supplier wajib diisi!');
+    const total = net * wb.price;
+
+    setState((prev: any) => ({
+      ...prev,
+      piles: prev.piles.map((p: any) =>
+        p.id === wb.pile ? { ...p, currentWeight: p.currentWeight + net } : p
+      ),
+      purchaseBook: [
+        ...(prev.purchaseBook || []),
+        { ...wb, id: Date.now(), net, total, date: new Date().toISOString().split('T')[0] },
+      ],
+    }));
+
+    addJournal(`Buku Beli: Gabah ${wb.plate} - ${wb.sup}`, [
+      { accountId: '12001', debit: total, credit: 0 },
+      { accountId: '21001', debit: 0, credit: total },
+    ]);
+
+    setWb({ plate: '', sup: '', gross: 0, tare: 0, price: 6000, pile: 'A' });
+    alert('Gabah Masuk Tercatat!');
   };
 
-  const totalInput = millInputs.reduce((a, b) => a + b.weight, 0);
-  const totalOutput = millOutputs.reduce((a, b) => a + b.weight, 0);
+  const handleGilingMixing = () => {
+    const totalInput = millInputs.reduce((acc, cur) => acc + (cur.weight || 0), 0);
+    const totalOutput = millOutputs.reduce((acc, cur) => acc + (cur.weight || 0), 0);
+
+    if (totalInput <= 0) return alert('Input giling tidak boleh kosong!');
+    if (totalOutput <= 0) return alert('Output giling tidak boleh kosong!');
+    if (millInputs.some((i) => i.weight <= 0) || millOutputs.some((o) => o.weight <= 0)) {
+      return alert('Semua berat input dan output harus lebih dari 0 kg!');
+    }
+
+    const pileUsage: Record<string, number> = {};
+    for (const input of millInputs) {
+      pileUsage[input.pileId] = (pileUsage[input.pileId] || 0) + input.weight;
+    }
+    for (const [pileId, needed] of Object.entries(pileUsage)) {
+      const pile = state.piles.find((p: any) => p.id === pileId);
+      if (!pile || pile.currentWeight < needed) {
+        return alert(`Stok Tumpukan ${pileId} tidak cukup!`);
+      }
+    }
+
+    const yieldPercentage = totalInput > 0 ? (totalOutput / totalInput) * 100 : 0;
+
+    setState((prev: any) => {
+      const newPiles = [...prev.piles];
+      const newInventory = [...prev.inventory];
+
+      millInputs.forEach((inp) => {
+        const idx = newPiles.findIndex((p) => p.id === inp.pileId);
+        if (idx !== -1) {
+          newPiles[idx] = {
+            ...newPiles[idx],
+            currentWeight: newPiles[idx].currentWeight - inp.weight,
+          };
+        }
+      });
+
+      millOutputs.forEach((out) => {
+        const idx = newInventory.findIndex((p) => p.id === out.productId);
+        if (idx !== -1) {
+          newInventory[idx] = {
+            ...newInventory[idx],
+            quantity: newInventory[idx].quantity + out.weight,
+          };
+        }
+      });
+
+      return {
+        ...prev,
+        piles: newPiles,
+        inventory: newInventory,
+        productionBook: [
+          ...(prev.productionBook || []),
+          {
+            id: `PROD-${Date.now()}`,
+            inputs: millInputs,
+            outputs: millOutputs,
+            totalInput,
+            totalOutput,
+            totalInputWeight: totalInput,
+            totalOutputWeight: totalOutput,
+            yieldPercentage,
+            date: new Date().toISOString().split('T')[0],
+          },
+        ],
+      };
+    });
+
+    const totalValue = totalInput * 6000;
+    addJournal(`Buku Produksi: Giling Mixing (${millInputs.length} Pile)`, [
+      { accountId: '12002', debit: totalValue, credit: 0 },
+      { accountId: '12001', debit: 0, credit: totalValue },
+    ]);
+
+    alert('Proses Giling Mixing Berhasil!');
+    setMillInputs([{ pileId: 'A', weight: 0 }]);
+    setMillOutputs([{ productId: 'p1', weight: 0 }]);
+  };
+
+  const handleExpense = () => {
+    if (!exp.amount || exp.amount <= 0 || !exp.desc.trim()) {
+      return alert('Data biaya tidak lengkap!');
+    }
+    setState((prev: any) => ({
+      ...prev,
+      expenseBook: [
+        ...(prev.expenseBook || []),
+        { ...exp, id: Date.now(), date: new Date().toISOString().split('T')[0] },
+      ],
+    }));
+    addJournal(`Buku Biaya: ${exp.desc}`, [
+      { accountId: exp.cat, debit: exp.amount, credit: 0 },
+      { accountId: '11001', debit: 0, credit: exp.amount },
+    ]);
+    setExp({ desc: '', amount: 0, cat: '61001' });
+    alert('Biaya Operasional Tercatat!');
+  };
+
+  const totalMillInput = millInputs.reduce((a, b) => a + (b.weight || 0), 0);
+  const totalMillOutput = millOutputs.reduce((a, b) => a + (b.weight || 0), 0);
+  const liveYield = totalMillInput > 0 ? (totalMillOutput / totalMillInput) * 100 : 0;
+  const computedNetto = Math.max(0, (wb.gross || 0) - (wb.tare || 0));
+  const computedTotalPrice = computedNetto * (wb.price || 0);
+
+  const tabsMeta = [
+    { id: 'timbangan' as const, label: 'TIMBANGAN', icon: <Lucide.Scale className="w-4 h-4" /> },
+    {
+      id: 'giling' as const,
+      label: 'PROSES GILING (MIXING)',
+      icon: <Lucide.Factory className="w-4 h-4" />,
+    },
+    { id: 'biaya' as const, label: 'BIAYA', icon: <Lucide.Wallet className="w-4 h-4" /> },
+    { id: 'stok' as const, label: 'STOK', icon: <Lucide.Package className="w-4 h-4" /> },
+  ];
 
   return (
-    <div className="space-y-6">
-      <header className="flex bg-white p-2 rounded-2xl border shadow-sm w-fit">
-        {['timbangan', 'giling', 'biaya', 'stok'].map(t => (
-          <button key={t} onClick={() => setActiveTab(t)} className={`px-6 py-2 rounded-xl text-sm font-black transition-all ${activeTab === t ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:bg-slate-50'}`}>
-            {t === 'giling' ? 'PROSES GILING (MIXING)' : t.toUpperCase()}
-          </button>
-        ))}
+    <div className="space-y-6 animate-fade-in">
+      {/* Header */}
+      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-heading-1 font-bold text-slate-900 dark:text-white tracking-tight">
+            Operasional Pabrik — PP BUMI MAS
+          </h2>
+          <p className="text-body text-subtext-color dark:text-slate-400 mt-1">
+            Timbangan Gabah, Giling Mixing &amp; Stok Gudang
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-success-50 border border-success-200 text-success-700 dark:bg-success-900/30 dark:border-success-800 dark:text-success-300 text-caption-bold">
+            <Lucide.Scale className="w-3.5 h-3.5" />
+            USB Timbangan • Stabil
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300 text-caption-bold font-mono tabular-nums">
+            <Lucide.Layers className="w-3.5 h-3.5" />
+            Gabah Siap Giling: {totalGabah.toLocaleString('id-ID')} kg
+          </span>
+        </div>
       </header>
 
-      {activeTab === 'giling' && (
-        <div className="grid grid-cols-1 gap-6 animate-fade-in">
-          <div className="bg-white p-8 rounded-3xl border shadow-sm space-y-8">
-            <div className="flex justify-between items-center border-b pb-6">
+      {/* 4-Tab Segment Bar */}
+      <div className="flex bg-white dark:bg-slate-900 p-1.5 rounded-lg border border-neutral-border dark:border-slate-800 w-fit max-w-full overflow-x-auto no-scrollbar shadow-sm gap-1">
+        {tabsMeta.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-4 py-2.5 rounded-md text-caption-bold flex items-center gap-2 transition-colors whitespace-nowrap ${
+              tab === t.id
+                ? 'bg-brand-800 text-white shadow-sm'
+                : 'text-subtext-color dark:text-slate-400 hover:bg-neutral-50 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {t.icon}
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* TIMBANGAN TAB */}
+      {tab === 'timbangan' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-in">
+          <div className="lg:col-span-6 bg-white dark:bg-slate-900 p-6 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Lucide.Scale className="w-5 h-5 text-brand-600" />
+                Timbangan Manual &amp; ALPR
+              </h3>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-50 border border-brand-200 text-brand-700 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 text-[11px] font-bold">
+                <Lucide.Truck className="w-3.5 h-3.5" />
+                {wb.plate ? `${wb.plate} • Siap` : 'Siap Timbang'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="sm:col-span-2">
+                <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Nama Petani / Supplier
+                </label>
+                <input
+                  placeholder="H. Slamet / Gapoktan Tani"
+                  className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  value={wb.sup}
+                  onChange={(e) => setWb({ ...wb, sup: e.target.value })}
+                />
+              </div>
+
               <div>
-                <h3 className="text-2xl font-black text-slate-800">Mixing & Giling Pro</h3>
-                <p className="text-slate-500 text-sm">Input pencampuran tumpukan dan hasil produksi variatif.</p>
+                <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Nopol Truk
+                </label>
+                <input
+                  placeholder="G 8412 AB"
+                  className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-bold uppercase text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  value={wb.plate}
+                  onChange={(e) => setWb({ ...wb, plate: e.target.value.toUpperCase() })}
+                />
               </div>
-              <div className="bg-amber-50 p-4 rounded-2xl border border-amber-100 text-right">
-                <p className="text-[10px] font-black text-amber-600 uppercase">Total Input</p>
-                <p className="text-3xl font-black text-amber-700">{totalInput.toLocaleString()} kg</p>
+
+              <div>
+                <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Tumpukan Tujuan
+                </label>
+                <select
+                  className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  value={wb.pile}
+                  onChange={(e) => setWb({ ...wb, pile: e.target.value })}
+                >
+                  {piles.map((p: any) => (
+                    <option key={p.id} value={p.id}>
+                      Pile {p.id} ({p.type || 'GKG'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Gross (kg)
+                </label>
+                <input
+                  type="number"
+                  placeholder="0"
+                  className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold text-lg tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  value={wb.gross || ''}
+                  onChange={(e) => setWb({ ...wb, gross: Number(e.target.value) })}
+                />
+              </div>
+
+              <div>
+                <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Tare (kg)
+                </label>
+                <input
+                  type="number"
+                  placeholder="0"
+                  className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold text-lg tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  value={wb.tare || ''}
+                  onChange={(e) => setWb({ ...wb, tare: Number(e.target.value) })}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                  Harga Beli / kg (Rp)
+                </label>
+                <input
+                  type="number"
+                  placeholder="6000"
+                  className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                  value={wb.price || ''}
+                  onChange={(e) => setWb({ ...wb, price: Number(e.target.value) })}
+                />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
-              <section className="space-y-6">
-                <div className="flex justify-between items-center">
-                  <h4 className="font-black text-slate-700 text-xs uppercase flex items-center"><Combine className="mr-2 w-4 h-4 text-emerald-500" /> Input Tumpukan (Max 15)</h4>
-                  <button onClick={addInput} className="text-[10px] bg-emerald-100 text-emerald-700 px-3 py-2 rounded-lg font-black hover:bg-emerald-200">+ TAMBAH TUMPUKAN</button>
-                </div>
-                <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
-                  {millInputs.map((inp, idx) => (
-                    <div key={idx} className="flex items-center space-x-3 bg-slate-50 p-3 rounded-2xl border animate-fade-in">
-                      <select className="flex-1 p-3 bg-white border rounded-xl font-bold text-sm" value={inp.pileId} onChange={e => {
-                        const n = [...millInputs]; n[idx].pileId = e.target.value; setMillInputs(n);
-                      }}>
-                        {state.piles.map((p: any) => <option key={p.id} value={p.id}>Pile {p.id} ({p.currentWeight.toLocaleString()} kg)</option>)}
-                      </select>
-                      <input type="number" placeholder="Qty kg" className="w-32 p-3 bg-white border rounded-xl font-black text-center" value={inp.weight || ''} onChange={e => {
-                        const n = [...millInputs]; n[idx].weight = Number(e.target.value); setMillInputs(n);
-                      }} />
-                      <button onClick={() => setMillInputs(millInputs.filter((_, i) => i !== idx))} className="text-slate-300 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <section className="space-y-6 border-l lg:pl-12">
-                <div className="flex justify-between items-center">
-                  <h4 className="font-black text-slate-700 text-xs uppercase flex items-center"><PackageOpen className="mr-2 w-4 h-4 text-blue-500" /> Hasil Beras & Limbah</h4>
-                  <button onClick={addOutput} className="text-[10px] bg-blue-100 text-blue-700 px-3 py-2 rounded-lg font-black hover:bg-blue-200">+ TAMBAH HASIL</button>
-                </div>
-                <div className="space-y-3 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
-                  {millOutputs.map((out, idx) => (
-                    <div key={idx} className="flex items-center space-x-3 bg-blue-50/50 p-3 rounded-2xl border animate-fade-in">
-                      <select className="flex-1 p-3 bg-white border rounded-xl font-bold text-sm" value={out.productId} onChange={e => {
-                        const n = [...millOutputs]; n[idx].productId = e.target.value; setMillOutputs(n);
-                      }}>
-                        {state.inventory.map((i: any) => <option key={i.id} value={i.id}>{i.productName}</option>)}
-                      </select>
-                      <input type="number" placeholder="Hasil kg" className="w-32 p-3 bg-white border rounded-xl font-black text-center text-blue-700" value={out.weight || ''} onChange={e => {
-                        const n = [...millOutputs]; n[idx].weight = Number(e.target.value); setMillOutputs(n);
-                      }} />
-                      <button onClick={() => setMillOutputs(millOutputs.filter((_, i) => i !== idx))} className="text-slate-300 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-8 p-6 bg-slate-900 rounded-3xl text-white shadow-xl">
-                  <div className="flex justify-between mb-2"><span className="text-[10px] font-black uppercase text-slate-400">Total Output</span><span className="font-black">{totalOutput.toLocaleString()} kg</span></div>
-                  <div className="flex justify-between items-center pt-4 border-t border-white/10">
-                    <span className="text-[10px] font-black uppercase text-slate-400">Rendemen Akhir</span>
-                    <span className="text-3xl font-black text-emerald-400">{totalInput > 0 ? ((totalOutput/totalInput)*100).toFixed(1) : 0}%</span>
-                  </div>
-                </div>
-              </section>
+            {/* Live Calculated Netto Highlight */}
+            <div className="flex items-center justify-between rounded-md border border-brand-200 bg-brand-50 dark:bg-brand-900/30 dark:border-brand-800 px-4 py-3.5">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-brand-800 dark:text-brand-300">
+                  NETTO TERHITUNG ({fCurrency(wb.price || 0)}/kg)
+                </p>
+                <p className="text-heading-2 font-bold font-mono tabular-nums text-brand-900 dark:text-white mt-0.5">
+                  {computedNetto.toLocaleString('id-ID')} kg
+                </p>
+              </div>
+              <span className="text-body-bold font-mono tabular-nums text-brand-700 dark:text-brand-300">
+                {fCurrency(computedTotalPrice)}
+              </span>
             </div>
 
-            <div className="pt-8 border-t flex justify-center">
-              <button onClick={() => {
-                onMillingSubmit(millInputs, millOutputs);
-                setMillInputs([{ pileId: 'A', weight: 0 }]);
-                setMillOutputs([{ productId: 'p1', weight: 0 }]);
-                alert("Produksi Berhasil di Posting ke Gudang!");
-              }} className="bg-slate-900 text-white px-16 py-5 rounded-2xl font-black text-xl hover:bg-emerald-900 shadow-2xl transition-all">POSTING PRODUKSI KE GUDANG</button>
+            <button
+              type="button"
+              onClick={handleTimbangan}
+              className="w-full h-12 bg-brand-800 hover:bg-brand-900 text-white rounded-md font-bold text-body-bold shadow-sm transition-colors flex items-center justify-center gap-2 click-squish"
+            >
+              <Lucide.CheckCircle2 className="w-5 h-5" />
+              SIMPAN PENERIMAAN
+            </button>
+          </div>
+
+          <div className="lg:col-span-6 bg-white dark:bg-slate-900 p-6 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm flex flex-col">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white">
+                Log Penerimaan Terakhir
+              </h3>
+              <span className="text-caption-bold text-subtext-color dark:text-slate-400">
+                {(state.purchaseBook || []).length} transaksi
+              </span>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2.5 max-h-[460px] pr-1 custom-scrollbar">
+              {(state.purchaseBook || []).length === 0 ? (
+                <div className="py-16 text-center text-body text-subtext-color dark:text-slate-400">
+                  Belum ada penerimaan gabah tercatat.
+                </div>
+              ) : (
+                (state.purchaseBook || [])
+                  .slice()
+                  .reverse()
+                  .map((b: any) => (
+                    <div
+                      key={b.id}
+                      className="px-4 py-3 bg-neutral-50 dark:bg-slate-800/60 border border-neutral-100 dark:border-slate-800 rounded-md flex justify-between items-center gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-body-bold text-slate-900 dark:text-white truncate">
+                          {b.sup}
+                        </p>
+                        <p className="text-caption text-subtext-color dark:text-slate-400 uppercase">
+                          {b.date} • {b.plate || '-'} • Pile {b.pile || '-'}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono font-bold tabular-nums text-brand-700 dark:text-brand-400">
+                          {Number(b.net || 0).toLocaleString('id-ID')} kg
+                        </p>
+                        {b.total ? (
+                          <p className="text-caption font-mono tabular-nums text-subtext-color dark:text-slate-400">
+                            {fCurrency(b.total)}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {activeTab === 'stok' && (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 animate-fade-in">
-          {state.piles.map((p: any) => (
-            <div key={p.id} className="bg-white p-6 rounded-3xl border shadow-sm text-center">
-               <p className="text-[10px] font-black text-slate-400 uppercase">Pile {p.id}</p>
-               <p className="text-2xl font-black text-slate-800">{p.currentWeight.toLocaleString()} <small className="text-xs">kg</small></p>
+      {/* PROSES GILING (MIXING) TAB */}
+      {tab === 'giling' && (
+        <div className="bg-white dark:bg-slate-900 p-6 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm space-y-6 animate-fade-in">
+          <div className="flex flex-wrap justify-between items-center border-b border-neutral-border dark:border-slate-800 pb-5 gap-4">
+            <div>
+              <h3 className="text-heading-2 font-bold text-slate-900 dark:text-white">
+                Form Giling (Mixing &amp; Blending)
+              </h3>
+              <p className="text-body text-subtext-color dark:text-slate-400 mt-0.5">
+                Input tumpukan gabah dan hasil beras secara variatif.
+              </p>
             </div>
-          ))}
-          {state.inventory.map((i: any) => (
-            <div key={i.id} className="bg-indigo-50 p-6 rounded-3xl border border-indigo-100 text-center">
-               <p className="text-[10px] font-black text-indigo-600 uppercase">{i.productName}</p>
-               <p className="text-2xl font-black text-indigo-900">{i.quantity.toLocaleString()} <small className="text-xs">kg</small></p>
+            <div className="rounded-md border border-warning-300 bg-warning-50 dark:bg-warning-900/30 dark:border-warning-800 px-4 py-2.5 text-right">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-warning-700 dark:text-warning-300">
+                TOTAL INPUT PRODUKSI
+              </p>
+              <p className="text-heading-2 font-bold font-mono tabular-nums text-warning-800 dark:text-warning-200">
+                {totalMillInput.toLocaleString('id-ID')} kg
+              </p>
             </div>
-          ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            {/* Left: Inputs */}
+            <div className="space-y-4">
+              <div className="flex justify-between items-center gap-2">
+                <h4 className="text-caption-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                  <Lucide.Combine className="w-4 h-4 text-brand-600" />
+                  INPUT TUMPUKAN (MAX 15)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (millInputs.length < 15) {
+                      setMillInputs([...millInputs, { pileId: 'A', weight: 0 }]);
+                    }
+                  }}
+                  className="text-caption-bold bg-brand-50 hover:bg-brand-100 text-brand-800 border border-brand-200 dark:bg-brand-900/40 dark:border-brand-800 dark:text-brand-300 px-3 py-1.5 rounded-md flex items-center gap-1.5 transition-colors"
+                >
+                  <Lucide.Plus className="w-3.5 h-3.5" /> TAMBAH TUMPUKAN
+                </button>
+              </div>
+
+              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1 custom-scrollbar">
+                {millInputs.map((inp, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-2.5 bg-neutral-50 dark:bg-slate-800/60 p-3 rounded-md border border-neutral-border dark:border-slate-800"
+                  >
+                    <select
+                      className="flex-1 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-sm text-slate-900 dark:text-white"
+                      value={inp.pileId}
+                      onChange={(e) => {
+                        const newIn = [...millInputs];
+                        newIn[idx].pileId = e.target.value;
+                        setMillInputs(newIn);
+                      }}
+                    >
+                      {piles.map((p: any) => (
+                        <option key={p.id} value={p.id}>
+                          Pile {p.id} (Sisa: {Number(p.currentWeight || 0).toLocaleString('id-ID')} kg)
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      placeholder="Qty kg"
+                      className="w-28 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold tabular-nums text-center text-slate-900 dark:text-white"
+                      value={inp.weight || ''}
+                      onChange={(e) => {
+                        const newIn = [...millInputs];
+                        newIn[idx].weight = Number(e.target.value);
+                        setMillInputs(newIn);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setMillInputs(millInputs.filter((_, i) => i !== idx))}
+                      className="p-2.5 rounded-md text-slate-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-900/30 transition-colors"
+                      aria-label="Hapus baris input"
+                    >
+                      <Lucide.Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Right: Outputs + Rendemen Dark Hero */}
+            <div className="space-y-4 lg:border-l lg:border-neutral-border dark:lg:border-slate-800 lg:pl-8">
+              <div className="flex justify-between items-center gap-2">
+                <h4 className="text-caption-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+                  <Lucide.PackageOpen className="w-4 h-4 text-warning-600" />
+                  HASIL PRODUKSI (BARANG JADI)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setMillOutputs([...millOutputs, { productId: 'p1', weight: 0 }])}
+                  className="text-caption-bold bg-neutral-100 hover:bg-neutral-200 text-slate-800 border border-neutral-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 px-3 py-1.5 rounded-md flex items-center gap-1.5 transition-colors"
+                >
+                  <Lucide.Plus className="w-3.5 h-3.5" /> TAMBAH PRODUK
+                </button>
+              </div>
+
+              <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1 custom-scrollbar">
+                {millOutputs.map((out, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-2.5 bg-neutral-50 dark:bg-slate-800/60 p-3 rounded-md border border-neutral-border dark:border-slate-800"
+                  >
+                    <select
+                      className="flex-1 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-sm text-slate-900 dark:text-white"
+                      value={out.productId}
+                      onChange={(e) => {
+                        const newOut = [...millOutputs];
+                        newOut[idx].productId = e.target.value;
+                        setMillOutputs(newOut);
+                      }}
+                    >
+                      {inventory.map((inv: any) => (
+                        <option key={inv.id} value={inv.id}>
+                          {inv.name || inv.productName}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      placeholder="Qty kg"
+                      className="w-28 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold tabular-nums text-center text-brand-700 dark:text-brand-400"
+                      value={out.weight || ''}
+                      onChange={(e) => {
+                        const newOut = [...millOutputs];
+                        newOut[idx].weight = Number(e.target.value);
+                        setMillOutputs(newOut);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setMillOutputs(millOutputs.filter((_, i) => i !== idx))}
+                      className="p-2.5 rounded-md text-slate-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-900/30 transition-colors"
+                      aria-label="Hapus baris output"
+                    >
+                      <Lucide.Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Deep Forest Dark Yield Summary Card */}
+              <div className="rounded-lg bg-brand-900 text-white px-5 py-4 flex items-center justify-between gap-4 shadow-sm">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-brand-200">
+                    TOTAL OUTPUT HASIL
+                  </p>
+                  <p className="text-heading-2 font-bold font-mono tabular-nums text-white mt-0.5">
+                    {totalMillOutput.toLocaleString('id-ID')} kg
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-brand-200">
+                    RENDEMEN GILING
+                  </p>
+                  <div className="flex items-baseline justify-end gap-2 mt-0.5">
+                    <span className="text-heading-1 font-bold font-mono tabular-nums text-brand-300">
+                      {liveYield.toFixed(1)}%
+                    </span>
+                    <span className="text-[11px] font-semibold text-warning-300">
+                      Target ≥65%
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-neutral-border dark:border-slate-800">
+            <button
+              type="button"
+              onClick={handleGilingMixing}
+              className="w-full h-12 bg-brand-800 hover:bg-brand-900 text-white rounded-md font-bold text-body-bold shadow-sm transition-colors flex items-center justify-center gap-2 click-squish"
+            >
+              <Lucide.CheckCircle className="w-5 h-5" />
+              POSTING PRODUKSI (TUTUP HARI)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* BIAYA TAB */}
+      {tab === 'biaya' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-in">
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 p-6 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm space-y-4 h-fit">
+            <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Lucide.Wallet className="w-5 h-5 text-error-600" />
+              Input Pengeluaran Operasional
+            </h3>
+
+            <div>
+              <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                Akun Biaya (COA)
+              </label>
+              <select
+                className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-slate-900 dark:text-white"
+                value={exp.cat}
+                onChange={(e) => setExp({ ...exp, cat: e.target.value })}
+              >
+                <option value="61001">61001 — Listrik &amp; Solar</option>
+                <option value="61002">61002 — Gaji Borongan</option>
+                <option value="61003">61003 — Perawatan Mesin</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                Keterangan
+              </label>
+              <input
+                placeholder="Contoh: Solar Genset / Upah Borongan"
+                className="w-full h-12 px-4 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md text-slate-900 dark:text-white"
+                value={exp.desc}
+                onChange={(e) => setExp({ ...exp, desc: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                Nominal (Rp)
+              </label>
+              <input
+                type="number"
+                placeholder="0"
+                className="w-full h-12 px-4 bg-error-50/50 dark:bg-error-900/20 border border-error-200 dark:border-error-800 rounded-md font-mono font-bold text-lg tabular-nums text-error-700 dark:text-error-300"
+                value={exp.amount || ''}
+                onChange={(e) => setExp({ ...exp, amount: Number(e.target.value) })}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExpense}
+              className="w-full h-12 bg-error-600 hover:bg-error-700 text-white rounded-md font-bold text-body-bold shadow-sm transition-colors click-squish"
+            >
+              POSTING BIAYA
+            </button>
+          </div>
+
+          <div className="lg:col-span-7 bg-white dark:bg-slate-900 p-6 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm flex flex-col">
+            <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white mb-4">
+              Log Buku Biaya
+            </h3>
+            <div className="flex-1 overflow-y-auto space-y-2.5 max-h-[420px] pr-1 custom-scrollbar">
+              {(state.expenseBook || []).length === 0 ? (
+                <div className="py-12 text-center text-body text-subtext-color dark:text-slate-400">
+                  Belum ada biaya operasional tercatat.
+                </div>
+              ) : (
+                (state.expenseBook || [])
+                  .slice()
+                  .reverse()
+                  .map((e: any) => (
+                    <div
+                      key={e.id}
+                      className="px-4 py-3 bg-neutral-50 dark:bg-slate-800/60 border border-neutral-100 dark:border-slate-800 rounded-md flex justify-between items-center gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-body-bold text-slate-900 dark:text-white truncate">
+                          {e.desc}
+                        </p>
+                        <p className="text-caption text-subtext-color dark:text-slate-400 uppercase">
+                          {e.date} • Akun {e.cat}
+                        </p>
+                      </div>
+                      <p className="font-mono font-bold tabular-nums text-error-600 dark:text-error-400 shrink-0">
+                        -{fCurrency(e.amount)}
+                      </p>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* STOK TAB */}
+      {tab === 'stok' && (
+        <div className="space-y-6 animate-fade-in">
+          <div>
+            <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white mb-3">
+              Tumpukan Gabah (Pile A–E)
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              {piles.map((p: any) => {
+                const w = Number(p.currentWeight || 0);
+                const pct = Math.min(100, Math.round((w / 20000) * 100));
+                const isGkp = String(p.type || '').toUpperCase() === 'GKP';
+                return (
+                  <div
+                    key={p.id}
+                    className="bg-white dark:bg-slate-900 p-5 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-caption-bold uppercase tracking-wider text-subtext-color dark:text-slate-400">
+                        Pile {p.id}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          isGkp
+                            ? 'bg-warning-50 text-warning-800 border-warning-300 dark:bg-warning-900/30 dark:text-warning-300 dark:border-warning-800'
+                            : 'bg-brand-50 text-brand-700 border-brand-200 dark:bg-brand-900/30 dark:text-brand-300 dark:border-brand-800'
+                        }`}
+                      >
+                        {p.type || 'GKG'}
+                      </span>
+                    </div>
+                    <p className="text-heading-2 font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                      {w.toLocaleString('id-ID')}{' '}
+                      <span className="text-caption font-sans text-subtext-color">kg</span>
+                    </p>
+                    <div className="w-full h-1.5 rounded-full bg-neutral-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${isGkp ? 'bg-warning-500' : 'bg-brand-600'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white mb-3">
+              Stok Beras &amp; Hasil Samping (Gudang Jadi)
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              {inventory.map((item: any, idx: number) => {
+                const qty = Number(item.quantity || 0);
+                return (
+                  <div
+                    key={item.id || idx}
+                    className="bg-brand-50/50 dark:bg-slate-900 p-5 rounded-lg border border-brand-200 dark:border-slate-800 shadow-sm space-y-2"
+                  >
+                    <p className="text-caption-bold text-brand-800 dark:text-brand-300 truncate">
+                      {item.name || item.productName}
+                    </p>
+                    <p className="text-heading-2 font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                      {qty.toLocaleString('id-ID')}{' '}
+                      <span className="text-caption font-sans text-subtext-color">kg</span>
+                    </p>
+                    <p className="text-caption text-subtext-color dark:text-slate-400">
+                      ≈ {Math.floor(qty / 25).toLocaleString('id-ID')} Zak (25kg)
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
-};
+}

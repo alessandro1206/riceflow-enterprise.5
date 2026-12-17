@@ -2,63 +2,89 @@ from flask import Blueprint, request, jsonify, send_file
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from functools import wraps
 import os
+import re
 import json
 import datetime
 import io
 import requests
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import letter
-
-try:
-    env_path = os.path.join(os.path.dirname(__file__), '.env')
-    with open(env_path, 'r') as f:
-        for line in f:
-            if '=' in line and not line.startswith('#'):
-                k, v = line.strip().split('=', 1)
-                os.environ[k] = v
-except FileNotFoundError:
-    pass
-
-from extensions import db
-from models import User, SystemState, Inventory, ProductionBook, Journal, AILog, Purchase, Sale, Expense, InventoryLog
-from auth import require_api_key
 import pandas as pd
 
+from extensions import db
+from models import (
+    User,
+    SystemState,
+    BrandSettings,
+    Inventory,
+    ProductionBook,
+    Journal,
+    AILog,
+    Purchase,
+    Sale,
+    Expense,
+)
+from auth import require_api_key
+
 routes_bp = Blueprint('routes', __name__)
+
+VALID_ROLES = ('admin', 'manager', 'operator', 'kasir')
+ALLOWED_BRAND_IMAGE_KEYS = {
+    'logoCrest',
+    'siBusurMascot',
+    'heroIjenHarvest',
+    'packPremium',
+    'packHoreca',
+    'horecaKilang',
+}
+_DATA_URI_IMG_RE = re.compile(
+    r'^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$',
+    re.IGNORECASE,
+)
+
+
+def _is_valid_image_src(val):
+    if not isinstance(val, str):
+        return False
+    cleaned = val.strip()
+    if not cleaned or len(cleaned) > 1_500_000:
+        return False
+    if cleaned.startswith('/') and not cleaned.startswith('//'):
+        return True
+    if cleaned.lower().startswith(('http://', 'https://')):
+        return True
+    return bool(_DATA_URI_IMG_RE.match(cleaned))
+
+
+def _parse_date(date_str):
+    if not date_str:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(date_str)
+    except ValueError:
+        return datetime.datetime.strptime(date_str, '%Y-%m-%d')
+
 
 # ==========================================
 # ROLE-BASED ACCESS DECORATOR
 # ==========================================
 def role_required(*allowed_roles):
+    normalized_allowed = {r.lower() for r in allowed_roles}
+
     def decorator(fn):
         @wraps(fn)
         @jwt_required()
         def wrapper(*args, **kwargs):
             identity = get_jwt_identity()
-            user_role = identity.get('role', '') if isinstance(identity, dict) else ''
-            if user_role not in allowed_roles:
+            user_role = identity.get('role', '').lower() if isinstance(identity, dict) else ''
+            if user_role not in normalized_allowed:
                 return jsonify({'error': 'Forbidden: insufficient role'}), 403
             return fn(*args, **kwargs)
         return wrapper
     return decorator
 
+
 # ==========================================
 # STATE SYNC ENDPOINTS (For React App - Protected by JWT)
 # ==========================================
-@routes_bp.route('/api/migrate', methods=['GET'])
-def migrate_db():
-    try:
-        from sqlalchemy import text
-        db.session.execute(text("ALTER TABLE sale ADD COLUMN payment_status VARCHAR(50) DEFAULT 'DP'"))
-        db.session.execute(text("ALTER TABLE sale ADD COLUMN check_number VARCHAR(50)"))
-        db.session.execute(text("ALTER TABLE sale ADD COLUMN due_date DATETIME"))
-        db.session.execute(text("ALTER TABLE sale ADD COLUMN paid_at DATETIME"))
-        db.session.commit()
-        return jsonify({'success': True})
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)})
-
 @routes_bp.route('/api/state', methods=['GET'])
 @jwt_required()
 def get_state():
@@ -67,12 +93,13 @@ def get_state():
         return jsonify(json.loads(state_record.state_json))
     return jsonify(None)
 
+
 @routes_bp.route('/api/state', methods=['POST'])
-@jwt_required()
+@role_required('admin', 'manager', 'operator', 'kasir')
 def save_state():
-    data = request.json
-    if not data:
-        return jsonify({'error': 'No data provided'}), 400
+    data = request.get_json(silent=True)
+    if not data or not isinstance(data, dict):
+        return jsonify({'error': 'Invalid or empty JSON payload'}), 400
 
     state_record = SystemState.query.first()
     if not state_record:
@@ -86,23 +113,24 @@ def save_state():
     Journal.query.delete()
 
     for item in data.get('inventory', []):
+        item_name = item.get('productName') or item.get('name') or 'Unknown'
         db.session.add(Inventory(
-            id=item.get('id'),
-            item_name=item.get('productName'),
-            quantity=item.get('quantity'),
-            minimum_threshold=1000.0
+            id=str(item.get('id')),
+            item_name=item_name,
+            quantity=float(item.get('quantity') or 0),
+            minimum_threshold=float(item.get('minimum_threshold') or 1000.0)
         ))
     for prod in data.get('productionBook', []):
         db.session.add(ProductionBook(
-            id=prod.get('id'),
+            id=str(prod.get('id')),
             date=prod.get('date'),
-            total_input_weight=prod.get('totalInputWeight'),
-            total_output_weight=prod.get('totalOutputWeight'),
-            yield_percentage=prod.get('yieldPercentage')
+            total_input_weight=float(prod.get('totalInputWeight') or prod.get('totalInput') or 0),
+            total_output_weight=float(prod.get('totalOutputWeight') or prod.get('totalOutput') or 0),
+            yield_percentage=float(prod.get('yieldPercentage') or 0)
         ))
     for jrn in data.get('journal', []):
         db.session.add(Journal(
-            id=jrn.get('id'),
+            id=str(jrn.get('id')),
             date=jrn.get('date'),
             description=jrn.get('description')
         ))
@@ -110,23 +138,84 @@ def save_state():
     db.session.commit()
     return jsonify({'success': True})
 
+
+# ==========================================
+# BRAND VISUAL SETTINGS (Public GET, Admin/Manager POST)
+# ==========================================
+@routes_bp.route('/api/brand-images', methods=['GET'])
+def get_brand_images():
+    record = BrandSettings.query.first()
+    if not record or not record.images_json:
+        return jsonify({})
+    try:
+        parsed = json.loads(record.images_json)
+        if isinstance(parsed, dict):
+            sanitized = {
+                k: v.strip()
+                for k, v in parsed.items()
+                if k in ALLOWED_BRAND_IMAGE_KEYS and _is_valid_image_src(v)
+            }
+            return jsonify(sanitized)
+    except Exception:
+        pass
+    return jsonify({})
+
+
+@routes_bp.route('/api/brand-images', methods=['POST'])
+@role_required('admin', 'manager')
+def save_brand_images():
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+
+    raw_images = payload.get('images') if isinstance(payload.get('images'), dict) else payload
+    if not isinstance(raw_images, dict):
+        return jsonify({'error': 'images object is required'}), 400
+
+    sanitized = {}
+    for key, value in raw_images.items():
+        if key not in ALLOWED_BRAND_IMAGE_KEYS:
+            continue
+        if not _is_valid_image_src(value):
+            return jsonify({'error': f'Invalid or oversized image source for {key}'}), 400
+        sanitized[key] = value.strip()
+
+    record = BrandSettings.query.first()
+    if not record:
+        record = BrandSettings(images_json=json.dumps(sanitized))
+        db.session.add(record)
+    else:
+        record.images_json = json.dumps(sanitized)
+
+    db.session.commit()
+    return jsonify({'success': True, 'images': sanitized})
+
+
 # ==========================================
 # WEIGHBRIDGE AI AUTOMATION (Gemini Powered)
 # ==========================================
 @routes_bp.route('/api/webhooks/weighbridge', methods=['POST'])
 @require_api_key
 def weighbridge_webhook():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     api_key = os.environ.get('GEMINI_API_KEY')
-    
+
     if not api_key:
-        log = AILog(action="Weighbridge Error", details="Gemini API Key missing.")
-        db.session.add(log)
+        db.session.add(AILog(action="Weighbridge Error", details="Gemini API Key missing."))
         db.session.commit()
         return jsonify({'success': False, 'error': 'API Key not configured'}), 500
 
-    # Ask Gemini to parse the webhook
-    prompt = f"""You are the RiceFlow Automated Parsing AI. 
+    net_weight = float(data.get('net') or 0)
+    if net_weight <= 0:
+        log = AILog(
+            action="Weighbridge Plate Logged (Pending Weight)",
+            details=f"Payload received with net_weight={net_weight}kg: {json.dumps(data)}"
+        )
+        db.session.add(log)
+        db.session.commit()
+        return jsonify({'success': True, 'action_taken': log.action, 'details': log.details}), 202
+
+    prompt = f"""You are the RiceFlow Automated Parsing AI.
 A truck has just weighed in. Payload: {json.dumps(data)}
 
 Determine if this is a Purchase of Gabah from a Supplier, or a Sale of Beras to a Customer.
@@ -135,157 +224,206 @@ Return a pure JSON object (no markdown, no backticks) with:
   "transaction_type": "Purchase" or "Sale",
   "party_name": "Name of supplier or customer",
   "item_name": "Gabah" or "Beras Premium",
-  "net_weight_kg": 1234,
+  "net_weight_kg": {net_weight},
   "estimated_price_per_kg": 7000
 }}
 """
 
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    gemini_url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
 
     try:
-        response = requests.post(gemini_url, json=payload, headers={'Content-Type': 'application/json'}, timeout=15)
-        if response.status_code == 200:
-            ai_text = response.json()['candidates'][0]['content']['parts'][0]['text']
-            cleaned = ai_text.strip().removeprefix('```json').removesuffix('```').strip()
-            parsed = json.loads(cleaned)
-            
-            # Save to Database
-            if parsed.get('transaction_type') == 'Purchase':
-                total = parsed.get('net_weight_kg', 0) * parsed.get('estimated_price_per_kg', 0)
-                record = Purchase(
-                    supplier_name=parsed.get('party_name', 'Unknown'),
-                    item_name=parsed.get('item_name', 'Gabah'),
-                    qty_kg=parsed.get('net_weight_kg', 0),
-                    price_per_kg=parsed.get('estimated_price_per_kg', 0),
-                    total_amount=total,
-                    payment_status='DP'
-                )
-                db.session.add(record)
-                db.session.commit()
-                log = AILog(action="Automated Purchase Saved", details=f"Supplier: {record.supplier_name}, Qty: {record.qty_kg}kg, Total: Rp{total}")
-                
-            elif parsed.get('transaction_type') == 'Sale':
-                total = parsed.get('net_weight_kg', 0) * parsed.get('estimated_price_per_kg', 0)
-                record = Sale(
-                    customer_name=parsed.get('party_name', 'Unknown'),
-                    brand_name=parsed.get('item_name', 'Beras Premium'),
-                    total_kg=parsed.get('net_weight_kg', 0),
-                    price_per_kg=parsed.get('estimated_price_per_kg', 0),
-                    total_amount=total,
-                    payment_status='DP'
-                )
-                db.session.add(record)
-                db.session.commit()
-                log = AILog(action="Automated Sale Saved", details=f"Customer: {record.customer_name}, Qty: {record.total_kg}kg, Total: Rp{total}")
-            
-            db.session.add(log)
-            db.session.commit()
-            return jsonify({'success': True, 'action_taken': log.action, 'details': log.details})
-            
-        else:
+        response = requests.post(
+            gemini_url,
+            json=payload,
+            headers={'Content-Type': 'application/json', 'x-goog-api-key': api_key},
+            timeout=15
+        )
+        if response.status_code != 200:
             log = AILog(action="Gemini API Error", details=str(response.text))
             db.session.add(log)
             db.session.commit()
-            return jsonify({'success': False, 'error': 'Gemini Failed'}), 500
+            return jsonify({'success': False, 'error': 'Gemini Failed'}), 502
+
+        ai_text = response.json()['candidates'][0]['content']['parts'][0]['text']
+        cleaned = ai_text.strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip()
+        parsed = json.loads(cleaned)
+
+        tx_type = parsed.get('transaction_type')
+        qty = float(parsed.get('net_weight_kg') or net_weight)
+        price = float(parsed.get('estimated_price_per_kg') or 0)
+        total = qty * price
+
+        if tx_type == 'Purchase':
+            record = Purchase(
+                supplier_name=parsed.get('party_name', 'Unknown'),
+                item_name=parsed.get('item_name', 'Gabah'),
+                qty_kg=qty,
+                price_per_kg=price,
+                total_amount=total,
+                payment_status='DP'
+            )
+            db.session.add(record)
+            log = AILog(
+                action="Automated Purchase Saved",
+                details=f"Supplier: {record.supplier_name}, Qty: {record.qty_kg}kg, Total: Rp{total:,.0f}"
+            )
+        elif tx_type == 'Sale':
+            record = Sale(
+                customer_name=parsed.get('party_name', 'Unknown'),
+                brand_name=parsed.get('item_name', 'Beras Premium'),
+                total_kg=qty,
+                price_per_kg=price,
+                total_amount=total,
+                payment_status='Piutang'
+            )
+            db.session.add(record)
+            log = AILog(
+                action="Automated Sale Saved",
+                details=f"Customer: {record.customer_name}, Qty: {record.total_kg}kg, Total: Rp{total:,.0f}"
+            )
+        else:
+            log = AILog(
+                action="Weighbridge Unclassified",
+                details=f"AI returned unsupported transaction_type='{tx_type}' for payload: {json.dumps(data)}"
+            )
+            db.session.add(log)
+            db.session.commit()
+            return jsonify({'success': False, 'error': 'Unclassified transaction_type'}), 422
+
+        db.session.add(log)
+        db.session.commit()
+        return jsonify({'success': True, 'action_taken': log.action, 'details': log.details})
 
     except Exception as e:
+        db.session.rollback()
         log = AILog(action="System Error", details=str(e))
         db.session.add(log)
         db.session.commit()
         return jsonify({'success': False, 'error': str(e)}), 500
 
+
 # ==========================================
 # PHASE 2: CORE FINANCIAL ERP ROUTES
 # ==========================================
 @routes_bp.route('/api/finance/purchases', methods=['GET', 'POST'])
-@jwt_required()
+@role_required('admin', 'manager', 'kasir')
 def handle_purchases():
     if request.method == 'POST':
-        data = request.json
+        data = request.get_json(silent=True) or {}
+        if not data.get('supplier_name'):
+            return jsonify({'error': 'supplier_name is required'}), 400
+        try:
+            due_date = _parse_date(data.get('due_date'))
+        except ValueError:
+            return jsonify({'error': 'Invalid due_date format (expected YYYY-MM-DD)'}), 400
+
         purchase = Purchase(
             supplier_name=data.get('supplier_name'),
             item_name=data.get('item_name'),
-            qty_kg=data.get('qty_kg', 0),
-            price_per_kg=data.get('price_per_kg', 0),
-            dpp=data.get('dpp', 0),
-            ppn=data.get('ppn', 0),
-            total_amount=data.get('total_amount', 0),
+            qty_kg=float(data.get('qty_kg') or 0),
+            price_per_kg=float(data.get('price_per_kg') or 0),
+            dpp=float(data.get('dpp') or 0),
+            ppn=float(data.get('ppn') or 0),
+            total_amount=float(data.get('total_amount') or 0),
             payment_status=data.get('payment_status', 'DP'),
             check_number=data.get('check_number', ''),
-            due_date=datetime.datetime.strptime(data.get('due_date'), '%Y-%m-%d') if data.get('due_date') else None
+            due_date=due_date
         )
         db.session.add(purchase)
         db.session.commit()
-        return jsonify({'success': True, 'purchase': purchase.to_dict()})
-    else:
-        purchases = Purchase.query.order_by(Purchase.date.desc()).all()
-        return jsonify([p.to_dict() for p in purchases])
+        return jsonify({'success': True, 'purchase': purchase.to_dict()}), 201
+
+    purchases = Purchase.query.order_by(Purchase.date.desc()).all()
+    return jsonify([p.to_dict() for p in purchases])
+
 
 @routes_bp.route('/api/finance/sales', methods=['GET', 'POST'])
-@jwt_required()
+@role_required('admin', 'manager', 'kasir')
 def handle_sales():
     if request.method == 'POST':
-        data = request.json
+        data = request.get_json(silent=True) or {}
+        if not data.get('customer_name'):
+            return jsonify({'error': 'customer_name is required'}), 400
+        try:
+            due_date = _parse_date(data.get('due_date'))
+        except ValueError:
+            return jsonify({'error': 'Invalid due_date format (expected YYYY-MM-DD)'}), 400
+
+        qty_zak = int(data.get('qty_zak') or 0)
+        kg_per_zak = float(data.get('kg_per_zak') or 25.0)
+        total_kg = float(data.get('total_kg') or (qty_zak * kg_per_zak))
+        price_per_kg = float(data.get('price_per_kg') or 0)
+
         sale = Sale(
             customer_name=data.get('customer_name'),
             brand_name=data.get('brand_name'),
-            qty_zak=data.get('qty_zak', 0),
-            kg_per_zak=data.get('kg_per_zak', 0),
-            total_kg=data.get('total_kg', 0),
-            price_per_kg=data.get('price_per_kg', 0),
-            dpp=data.get('dpp', 0),
-            ppn=data.get('ppn', 0),
-            total_amount=data.get('total_amount', 0),
-            payment_status=data.get('payment_status', 'DP'),
+            qty_zak=qty_zak,
+            kg_per_zak=kg_per_zak,
+            total_kg=total_kg,
+            price_per_kg=price_per_kg,
+            dpp=float(data.get('dpp') or 0),
+            ppn=float(data.get('ppn') or 0),
+            total_amount=float(data.get('total_amount') or 0),
+            payment_status=data.get('payment_status', 'Piutang'),
             check_number=data.get('check_number', ''),
-            due_date=datetime.datetime.strptime(data.get('due_date'), '%Y-%m-%d') if data.get('due_date') else None
+            due_date=due_date
         )
         db.session.add(sale)
         db.session.commit()
-        return jsonify({'success': True, 'sale': sale.to_dict()})
-    else:
-        sales = Sale.query.order_by(Sale.date.desc()).all()
-        return jsonify([s.to_dict() for s in sales])
+        return jsonify({'success': True, 'sale': sale.to_dict()}), 201
+
+    sales = Sale.query.order_by(Sale.date.desc()).all()
+    return jsonify([s.to_dict() for s in sales])
+
 
 @routes_bp.route('/api/finance/expenses', methods=['GET', 'POST'])
-@jwt_required()
+@role_required('admin', 'manager', 'kasir')
 def handle_expenses():
     if request.method == 'POST':
-        data = request.json
+        data = request.get_json(silent=True) or {}
+        if not data.get('description'):
+            return jsonify({'error': 'description is required'}), 400
         expense = Expense(
-            category=data.get('category'),
+            category=data.get('category', 'Lain-lain'),
             description=data.get('description'),
-            payment_type=data.get('payment_type'),
-            amount=data.get('amount', 0)
+            payment_type=data.get('payment_type', 'Tunai'),
+            amount=float(data.get('amount') or 0)
         )
         db.session.add(expense)
         db.session.commit()
-        return jsonify({'success': True, 'expense': expense.to_dict()})
-    else:
-        expenses = Expense.query.order_by(Expense.date.desc()).all()
-        return jsonify([e.to_dict() for e in expenses])
+        return jsonify({'success': True, 'expense': expense.to_dict()}), 201
+
+    expenses = Expense.query.order_by(Expense.date.desc()).all()
+    return jsonify([e.to_dict() for e in expenses])
+
 
 @routes_bp.route('/api/finance/export/laba-rugi', methods=['GET'])
+@role_required('admin', 'manager', 'kasir')
 def export_laba_rugi():
-    # Gather data
     sales = Sale.query.all()
     purchases = Purchase.query.all()
     expenses = Expense.query.all()
 
-    # Calculate fields for SAK/CoreTax
-    total_pendapatan = sum([s.total_amount for s in sales])
+    total_pendapatan = sum((s.total_amount or 0) for s in sales)
 
-    pembelian_beras = sum([p.total_amount for p in purchases if p.item_name and 'beras' in p.item_name.lower()])
-    pembelian_kemasan = sum([p.total_amount for p in purchases if p.item_name and ('kemasan' in p.item_name.lower() or 'zak' in p.item_name.lower())])
-    ongkos_kuli = sum([e.amount for e in expenses if e.category and 'kuli' in e.category.lower()])
-    ongkos_truk = sum([e.amount for e in expenses if e.category and 'truk' in e.category.lower()])
-    biaya_utilitas = sum([e.amount for e in expenses if e.category and ('pln' in e.category.lower() or 'pdam' in e.category.lower())])
+    pembelian_beras = sum((p.total_amount or 0) for p in purchases if p.item_name and 'beras' in p.item_name.lower())
+    pembelian_kemasan = sum((p.total_amount or 0) for p in purchases if p.item_name and ('kemasan' in p.item_name.lower() or 'zak' in p.item_name.lower()))
+    ongkos_kuli = sum((e.amount or 0) for e in expenses if e.category and 'kuli' in e.category.lower())
+    ongkos_truk = sum((e.amount or 0) for e in expenses if e.category and 'truk' in e.category.lower())
+    biaya_utilitas = sum((e.amount or 0) for e in expenses if e.category and ('pln' in e.category.lower() or 'pdam' in e.category.lower()))
 
     total_hpp = pembelian_beras + pembelian_kemasan + ongkos_kuli + ongkos_truk + biaya_utilitas
     laba_bruto = total_pendapatan - total_hpp
 
-    biaya_operasional = sum([e.amount for e in expenses if e.category and 'kuli' not in e.category.lower() and 'truk' not in e.category.lower() and 'pln' not in e.category.lower() and 'pdam' not in e.category.lower()])
+    biaya_operasional = sum(
+        (e.amount or 0) for e in expenses
+        if e.category
+        and 'kuli' not in e.category.lower()
+        and 'truk' not in e.category.lower()
+        and 'pln' not in e.category.lower()
+        and 'pdam' not in e.category.lower()
+    )
     laba_bersih = laba_bruto - biaya_operasional
 
     data = {
@@ -330,13 +468,11 @@ def export_laba_rugi():
     }
 
     df = pd.DataFrame(data)
-
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Laba Rugi CoreTax')
-    
     output.seek(0)
-    
+
     return send_file(
         output,
         download_name='Laporan_Laba_Rugi_CoreTax.xlsx',
@@ -344,37 +480,45 @@ def export_laba_rugi():
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
 
+
 # ==========================================
 # PHASE 3: PAYMENT MANAGEMENT & REORDER
 # ==========================================
 @routes_bp.route('/api/finance/purchases/<int:id>/pay', methods=['POST'])
-@jwt_required()
+@role_required('admin', 'manager', 'kasir')
 def mark_purchase_paid(id):
     purchase = Purchase.query.get_or_404(id)
     purchase.payment_status = 'Lunas'
     purchase.paid_at = datetime.datetime.utcnow()
-    db.session.commit()
-    # Log to AI Log
-    log = AILog(action="Payment Marked as Lunas", details=f"Supplier: {purchase.supplier_name} | Amount: {purchase.total_amount} | Check: {purchase.check_number}")
+    log = AILog(
+        action="Payment Marked as Lunas",
+        details=f"Supplier: {purchase.supplier_name} | Amount: {purchase.total_amount} | Check: {purchase.check_number}"
+    )
     db.session.add(log)
     db.session.commit()
     return jsonify({'success': True, 'purchase': purchase.to_dict()})
 
+
 @routes_bp.route('/api/finance/purchases/<int:id>/due-date', methods=['POST'])
-@jwt_required()
+@role_required('admin', 'manager', 'kasir')
 def set_due_date(id):
     purchase = Purchase.query.get_or_404(id)
-    data = request.json
+    data = request.get_json(silent=True) or {}
     due_date_str = data.get('due_date')
-    if due_date_str:
-        purchase.due_date = datetime.datetime.fromisoformat(due_date_str)
-        db.session.commit()
+    if not due_date_str:
+        return jsonify({'error': 'due_date is required'}), 400
+    try:
+        purchase.due_date = _parse_date(due_date_str)
+    except ValueError:
+        return jsonify({'error': 'Invalid due_date format'}), 400
+    db.session.commit()
     return jsonify({'success': True, 'purchase': purchase.to_dict()})
 
+
 @routes_bp.route('/api/finance/payments/pending', methods=['GET'])
-@jwt_required()
+@role_required('admin', 'manager', 'kasir')
 def get_pending_payments():
-    pending = Purchase.query.filter(Purchase.payment_status == 'DP').order_by(Purchase.due_date.asc()).all()
+    pending = Purchase.query.filter(Purchase.payment_status != 'Lunas').order_by(Purchase.due_date.asc()).all()
     now = datetime.datetime.utcnow()
     result = []
     for p in pending:
@@ -391,14 +535,13 @@ def get_pending_payments():
         result.append(d)
     return jsonify(result)
 
+
 @routes_bp.route('/api/finance/reorder-suggestions', methods=['GET'])
-@jwt_required()
+@role_required('admin', 'manager', 'kasir')
 def get_reorder_suggestions():
-    # Get inventory items below minimum threshold
     low_stock = Inventory.query.filter(Inventory.quantity < Inventory.minimum_threshold).all()
     suggestions = []
     for item in low_stock:
-        # Find most recent supplier for this item type
         recent_purchase = Purchase.query.filter(
             Purchase.item_name.ilike(f'%{item.item_name}%')
         ).order_by(Purchase.date.desc()).first()
@@ -413,14 +556,15 @@ def get_reorder_suggestions():
         })
     return jsonify(suggestions)
 
+
 # ==========================================
 # PHASE 4: AI ASSISTANT (Gemini Integration)
 # ==========================================
 @routes_bp.route('/api/ai/ask', methods=['POST'])
 @jwt_required()
 def ask_ai():
-    data = request.json
-    user_query = data.get('query')
+    data = request.get_json(silent=True) or {}
+    user_query = (data.get('query') or '').strip()
     if not user_query:
         return jsonify({'error': 'No query provided'}), 400
 
@@ -428,65 +572,90 @@ def ask_ai():
     if not api_key:
         return jsonify({'error': 'Gemini API Key not configured on server'}), 500
 
-    # Gather Context
     inventory = Inventory.query.all()
     sales = Sale.query.all()
     purchases = Purchase.query.all()
-    pending = Purchase.query.filter(Purchase.payment_status == 'DP').all()
+    pending = Purchase.query.filter(Purchase.payment_status != 'Lunas').all()
 
     context = "System Data for RiceFlow ERP:\n"
     context += f"Inventory Items: {len(inventory)}\n"
     for item in inventory:
         context += f"- {item.item_name}: {item.quantity} kg (Min: {item.minimum_threshold})\n"
-    
+
     total_sales = sum(s.total_amount for s in sales if s.total_amount)
     total_purchases = sum(p.total_amount for p in purchases if p.total_amount)
     total_unpaid = sum(p.total_amount for p in pending if p.total_amount)
-    
-    context += f"\nFinancials:\n- Total Sales: Rp {total_sales:,.0f}\n- Total Purchases: Rp {total_purchases:,.0f}\n- Total Unpaid Debt (Tagihan): Rp {total_unpaid:,.0f}\n"
 
-    prompt = f"You are the RiceFlow ERP AI Assistant. Be concise, helpful, and use markdown formatting. Use the following live data to answer the user's question:\n\n{context}\n\nUser Question: {user_query}"
+    context += (
+        f"\nFinancials:\n"
+        f"- Total Sales: Rp {total_sales:,.0f}\n"
+        f"- Total Purchases: Rp {total_purchases:,.0f}\n"
+        f"- Total Unpaid Debt (Tagihan): Rp {total_unpaid:,.0f}\n"
+    )
 
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}]
-    }
+    prompt = (
+        "You are the RiceFlow ERP AI Assistant. Be concise, helpful, and use markdown formatting. "
+        f"Use the following live data to answer the user's question:\n\n{context}\n\nUser Question: {user_query}"
+    )
+
+    gemini_url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    payload = {"contents": [{"parts": [{"text": prompt}]}]}
 
     try:
-        response = requests.post(gemini_url, json=payload, headers={'Content-Type': 'application/json'}, timeout=15)
+        response = requests.post(
+            gemini_url,
+            json=payload,
+            headers={'Content-Type': 'application/json', 'x-goog-api-key': api_key},
+            timeout=15
+        )
         resp_data = response.json()
         if response.status_code == 200:
             ai_text = resp_data['candidates'][0]['content']['parts'][0]['text']
             db.session.add(AILog(action="Ask RiceFlow AI", details=f"Q: {user_query} | A: {ai_text[:50]}..."))
             db.session.commit()
             return jsonify({'success': True, 'answer': ai_text})
-        else:
-            return jsonify({'error': f"Gemini API Error: {resp_data}"}), 500
+        return jsonify({'error': f"Gemini API Error: {resp_data}"}), 502
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
 
 # ==========================================
 # USER MANAGEMENT (Admin Only)
 # ==========================================
-@routes_bp.route('/api/auth/users', methods=['GET'])
+@routes_bp.route('/api/auth/users', methods=['GET', 'POST'])
 @role_required('admin')
-def list_users():
+def handle_users():
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        username = (data.get('username') or '').strip()
+        password = data.get('password') or ''
+        role = (data.get('role') or 'operator').lower()
+
+        if not username or not password:
+            return jsonify({'error': 'username and password are required'}), 400
+        if role not in VALID_ROLES:
+            return jsonify({'error': f'Invalid role. Must be one of: {VALID_ROLES}'}), 400
+        if User.query.filter_by(username=username).first():
+            return jsonify({'error': 'Username already exists'}), 409
+
+        user = User(username=username, role=role)
+        user.set_password(password)
+        db.session.add(user)
+        db.session.commit()
+        return jsonify({'success': True, 'id': user.id, 'username': user.username, 'role': user.role}), 201
+
     users = User.query.all()
-    return jsonify([
-        {'id': u.id, 'username': u.username, 'role': u.role}
-        for u in users
-    ])
+    return jsonify([{'id': u.id, 'username': u.username, 'role': (u.role or '').lower()} for u in users])
+
 
 @routes_bp.route('/api/auth/users/<int:id>/role', methods=['PUT'])
 @role_required('admin')
 def update_user_role(id):
     user = User.query.get_or_404(id)
-    data = request.json
-    new_role = data.get('role')
-    valid_roles = ('admin', 'manager', 'operator', 'kasir')
-    if new_role not in valid_roles:
-        return jsonify({'error': f'Invalid role. Must be one of: {valid_roles}'}), 400
+    data = request.get_json(silent=True) or {}
+    new_role = (data.get('role') or '').lower()
+    if new_role not in VALID_ROLES:
+        return jsonify({'error': f'Invalid role. Must be one of: {VALID_ROLES}'}), 400
     user.role = new_role
     db.session.commit()
     return jsonify({'success': True, 'id': user.id, 'username': user.username, 'role': user.role})
-
