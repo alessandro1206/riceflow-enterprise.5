@@ -4,6 +4,7 @@ import { API_BASE, fCurrency, getAuthHeaders } from '../config';
 
 export default function ProductionPanel({ state, setState }: { state: any; setState: any }) {
   const [tab, setTab] = useState<'timbangan' | 'giling' | 'biaya' | 'stok'>('timbangan');
+  const [showTechSpecs, setShowTechSpecs] = useState(true);
   const [millInputs, setMillInputs] = useState([{ pileId: 'A', weight: 0 }]);
   const [millOutputs, setMillOutputs] = useState([{ productId: 'p1', weight: 0 }]);
   const [wb, setWb] = useState({ plate: '', sup: '', gross: 0, tare: 0, price: 6000, pile: 'A' });
@@ -219,7 +220,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-success-50 border border-success-200 text-success-700 dark:bg-success-900/30 dark:border-success-800 dark:text-success-300 text-caption-bold">
             <Lucide.Scale className="w-3.5 h-3.5" />
-            USB Timbangan • Stabil
+            USB Timbangan RS-232 • COM4 9600 bps
           </span>
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300 text-caption-bold font-mono tabular-nums">
             <Lucide.Layers className="w-3.5 h-3.5" />
@@ -227,6 +228,68 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
           </span>
         </div>
       </header>
+
+      {/* Internal Staff Technical & Telemetry Spec Strip */}
+      <div className="bg-white dark:bg-slate-900 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowTechSpecs(!showTechSpecs)}
+          className="w-full px-4 py-2.5 bg-neutral-50/80 dark:bg-slate-800/50 flex items-center justify-between gap-3 text-left hover:bg-neutral-100/70 dark:hover:bg-slate-800 transition-colors"
+        >
+          <span className="inline-flex items-center gap-2 text-caption-bold text-slate-800 dark:text-slate-200">
+            <Lucide.Cpu className="w-4 h-4 text-brand-700 dark:text-brand-400" />
+            Spesifikasi Teknis &amp; Telemetri Kilang Srono (Internal Staf)
+          </span>
+          {showTechSpecs ? (
+            <Lucide.ChevronUp className="w-4 h-4 text-slate-400" />
+          ) : (
+            <Lucide.ChevronDown className="w-4 h-4 text-slate-400" />
+          )}
+        </button>
+
+        {showTechSpecs && (
+          <div className="px-4 py-3 border-t border-neutral-border dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            {[
+              {
+                label: 'Jembatan Timbang RS-232 • COM4 9600 bps',
+                icon: Lucide.Scale,
+                tone: 'bg-brand-50 border-brand-200 text-brand-800 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300',
+              },
+              {
+                label: 'De-Stoner & Magnet Separator',
+                icon: Lucide.Filter,
+                tone: 'bg-neutral-50 border-neutral-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300',
+              },
+              {
+                label: 'Optical Color Sorter CCD 95%',
+                icon: Lucide.ScanEye,
+                tone: 'bg-brand-50 border-brand-200 text-brand-800 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300',
+              },
+              {
+                label: 'Mist Polishing Air Murni • Refaksi Auto',
+                icon: Lucide.Droplets,
+                tone: 'bg-success-50 border-success-200 text-success-700 dark:bg-success-900/30 dark:border-success-800 dark:text-success-300',
+              },
+              {
+                label: 'Output Cor Stapel A–E • Sinkron CoreTax SAK',
+                icon: Lucide.Database,
+                tone: 'bg-warning-50 border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300',
+              },
+            ].map((spec) => {
+              const Icon = spec.icon;
+              return (
+                <div
+                  key={spec.label}
+                  className={`px-3 py-2 rounded-md border text-[11px] font-bold flex items-center gap-2 ${spec.tone}`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="leading-snug">{spec.label}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* 4-Tab Segment Bar */}
       <div className="flex bg-white dark:bg-slate-900 p-1.5 rounded-lg border border-neutral-border dark:border-slate-800 w-fit max-w-full overflow-x-auto no-scrollbar shadow-sm gap-1">

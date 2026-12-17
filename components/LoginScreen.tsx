@@ -313,17 +313,17 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
                     50,0 Ton
                   </p>
                   <p className="text-[11px] text-brand-700 font-semibold mt-0.5">
-                    50% Kapasitas Silo
+                    Refaksi Kadar Air Otomatis
                   </p>
                 </div>
                 <div className="rounded-md bg-neutral-50 border border-neutral-200 p-3">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-subtext-color">
-                    Rendemen Giling
+                    Output Cor &amp; Rendemen
                   </p>
                   <p className="text-heading-3 font-bold font-mono tabular-nums text-brand-800 mt-1">
                     67,0%
                   </p>
-                  <p className="text-[11px] text-subtext-color mt-0.5">Sortir Optik CCD 95%</p>
+                  <p className="text-[11px] text-subtext-color mt-0.5">Optical Sorter CCD 95%</p>
                 </div>
               </div>
 
@@ -331,7 +331,7 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
                 <div className="px-3 py-2.5 flex items-center justify-between text-caption">
                   <div>
                     <p className="font-bold text-slate-900">P 8412 UQ • UD Sumber Tani</p>
-                    <p className="text-[11px] text-subtext-color">GKG Ijen • RS-232 COM4</p>
+                    <p className="text-[11px] text-subtext-color">RS-232 COM4 · 9600 bps • Transfer H-Day BCA</p>
                   </div>
                   <div className="text-right">
                     <p className="font-mono font-bold tabular-nums text-slate-900">12.360 kg</p>
@@ -342,16 +342,31 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
                 </div>
                 <div className="px-3 py-2.5 flex items-center justify-between text-caption">
                   <div>
-                    <p className="font-bold text-slate-900">SJ-849201 • Resto Tempong</p>
-                    <p className="text-[11px] text-subtext-color">Cap Putri Thailand @25kg</p>
+                    <p className="font-bold text-slate-900">Pembukuan SAK &amp; CoreTax</p>
+                    <p className="text-[11px] text-subtext-color">Output Cor, Laba Rugi Excel, Gambar &amp; Staf</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-mono font-bold tabular-nums text-slate-900">200 Sak</p>
-                    <span className="inline-block px-1.5 py-0.5 rounded bg-warning-50 text-warning-800 text-[10px] font-bold">
-                      Terjadwal
+                    <span className="inline-block px-2 py-0.5 rounded bg-brand-50 text-brand-800 text-[10px] font-bold">
+                      RiceFlow ERP
                     </span>
                   </div>
                 </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'RS-232 COM4 · 9600 bps',
+                  'Optical Sorter CCD 95%',
+                  'Pembukuan SAK & CoreTax',
+                  'Pengaturan Gambar & Staf',
+                ].map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-2 py-0.5 rounded bg-neutral-100 border border-neutral-200 text-[10px] font-semibold text-slate-700"
+                  >
+                    {tag}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
