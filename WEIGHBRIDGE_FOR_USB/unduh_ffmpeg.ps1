@@ -8,10 +8,10 @@ $tempDir = Join-Path $DestDir "ffmpeg_temp"
 Write-Host "--- MENGUNDUH FFMPEG (RTSP LIVE FEED) ---" -ForegroundColor Cyan
 try {
     Write-Host "Mendownload dari gyan.dev... (Harap Tunggu ~70MB)" -ForegroundColor White
-    Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zipFile
+    Invoke-WebRequest -UseBasicParsing -Uri $ffmpegUrl -OutFile $zipFile
     Write-Host "Mengekstrak..." -ForegroundColor Yellow
     Expand-Archive -Path $zipFile -DestinationPath $tempDir -Force
-    
+
     # Mencari ffmpeg.exe di dalam folder hasil ekstrak
     $exePath = Get-ChildItem -Path $tempDir -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
     if ($exePath) {
@@ -23,6 +23,6 @@ try {
 } catch {
     Write-Error "Gagal mengunduh/ekstrak FFMPEG: $($_.Exception.Message)"
 } finally {
-    if (Test-Path $zipFile) { Remove-Item $zipFile }
-    if (Test-Path $tempDir) { Remove-Item -Recurse $tempDir }
+    if (Test-Path $zipFile) { Remove-Item -Force $zipFile }
+    if (Test-Path $tempDir) { Remove-Item -Recurse -Force $tempDir }
 }

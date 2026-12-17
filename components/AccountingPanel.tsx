@@ -32,6 +32,17 @@ export default function AccountingPanel() {
       .catch(() => setLoading(false));
   }, []);
 
+  const formatDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString('id-ID') : '-');
+
+  const sortChronological = (arr: any[]) =>
+    [...arr].sort(
+      (a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime()
+    );
+
+  const chronoPurchases = sortChronological(purchases);
+  const chronoSales = sortChronological(sales);
+  const chronoExpenses = sortChronological(expenses);
+
   const totalPendapatan = sales.reduce((a, s) => a + (Number(s.total_amount) || 0), 0);
   const penjualanLunas = sales
     .filter((s) => s.payment_status === 'Lunas')
@@ -245,7 +256,7 @@ export default function AccountingPanel() {
               <div key={`p-${i}`} className="p-4 hover:bg-neutral-50/70 dark:hover:bg-slate-800/40">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-[11px] font-bold text-warning-800 bg-warning-50 border border-warning-200 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300 px-2.5 py-0.5 rounded-full">
-                    {new Date(p.date).toLocaleDateString('id-ID')}
+                    {formatDate(p.date)}
                   </span>
                   <span className="text-caption text-subtext-color dark:text-slate-400">
                     Pembelian: {p.supplier_name}
@@ -271,7 +282,7 @@ export default function AccountingPanel() {
               <div key={`s-${i}`} className="p-4 hover:bg-neutral-50/70 dark:hover:bg-slate-800/40">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-[11px] font-bold text-brand-800 bg-brand-50 border border-brand-200 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 px-2.5 py-0.5 rounded-full">
-                    {new Date(s.date).toLocaleDateString('id-ID')}
+                    {formatDate(s.date)}
                   </span>
                   <span className="text-caption text-subtext-color dark:text-slate-400">
                     Penjualan: {s.customer_name}
@@ -297,7 +308,7 @@ export default function AccountingPanel() {
               <div key={`e-${i}`} className="p-4 hover:bg-neutral-50/70 dark:hover:bg-slate-800/40">
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-[11px] font-bold text-error-700 bg-error-50 border border-error-200 dark:bg-error-900/30 dark:border-error-800 dark:text-error-300 px-2.5 py-0.5 rounded-full">
-                    {new Date(e.date).toLocaleDateString('id-ID')}
+                    {formatDate(e.date)}
                   </span>
                   <span className="text-caption text-subtext-color dark:text-slate-400">
                     Biaya: {e.description}
@@ -361,7 +372,7 @@ export default function AccountingPanel() {
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-slate-800">
                 {bbAccount === 'pembelian' &&
-                  (purchases.length === 0 ? (
+                  (chronoPurchases.length === 0 ? (
                     <tr>
                       <td
                         colSpan={5}
@@ -371,20 +382,20 @@ export default function AccountingPanel() {
                       </td>
                     </tr>
                   ) : (
-                    purchases.map((p, i) => {
-                      const run = purchases
+                    chronoPurchases.map((p, i) => {
+                      const run = chronoPurchases
                         .slice(0, i + 1)
-                        .reduce((a, x) => a + (x.total_amount || 0), 0);
+                        .reduce((a, x) => a + (Number(x.total_amount) || 0), 0);
                       return (
-                        <tr key={i} className="hover:bg-neutral-50 dark:hover:bg-slate-800/40">
+                        <tr key={p.id || i} className="hover:bg-neutral-50 dark:hover:bg-slate-800/40">
                           <td className="px-5 py-3 text-subtext-color dark:text-slate-400 whitespace-nowrap">
-                            {new Date(p.date).toLocaleDateString('id-ID')}
+                            {formatDate(p.date)}
                           </td>
                           <td className="px-5 py-3 text-slate-900 dark:text-slate-100">
                             {p.supplier_name} — {p.item_name}
                           </td>
                           <td className="px-5 py-3 text-right font-mono tabular-nums text-warning-700 dark:text-warning-300">
-                            {p.total_amount?.toLocaleString('id-ID')}
+                            {Number(p.total_amount || 0).toLocaleString('id-ID')}
                           </td>
                           <td className="px-5 py-3 text-right font-mono text-slate-400">-</td>
                           <td className="px-5 py-3 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
@@ -395,7 +406,7 @@ export default function AccountingPanel() {
                     })
                   ))}
                 {bbAccount === 'penjualan' &&
-                  (sales.length === 0 ? (
+                  (chronoSales.length === 0 ? (
                     <tr>
                       <td
                         colSpan={5}
@@ -405,21 +416,21 @@ export default function AccountingPanel() {
                       </td>
                     </tr>
                   ) : (
-                    sales.map((s, i) => {
-                      const run = sales
+                    chronoSales.map((s, i) => {
+                      const run = chronoSales
                         .slice(0, i + 1)
-                        .reduce((a, x) => a + (x.total_amount || 0), 0);
+                        .reduce((a, x) => a + (Number(x.total_amount) || 0), 0);
                       return (
-                        <tr key={i} className="hover:bg-neutral-50 dark:hover:bg-slate-800/40">
+                        <tr key={s.id || i} className="hover:bg-neutral-50 dark:hover:bg-slate-800/40">
                           <td className="px-5 py-3 text-subtext-color dark:text-slate-400 whitespace-nowrap">
-                            {new Date(s.date).toLocaleDateString('id-ID')}
+                            {formatDate(s.date)}
                           </td>
                           <td className="px-5 py-3 text-slate-900 dark:text-slate-100">
                             {s.customer_name} — {s.brand_name}
                           </td>
                           <td className="px-5 py-3 text-right font-mono text-slate-400">-</td>
                           <td className="px-5 py-3 text-right font-mono tabular-nums text-brand-700 dark:text-brand-400">
-                            {s.total_amount?.toLocaleString('id-ID')}
+                            {Number(s.total_amount || 0).toLocaleString('id-ID')}
                           </td>
                           <td className="px-5 py-3 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                             {run.toLocaleString('id-ID')}
@@ -429,7 +440,7 @@ export default function AccountingPanel() {
                     })
                   ))}
                 {bbAccount === 'biaya' &&
-                  (expenses.length === 0 ? (
+                  (chronoExpenses.length === 0 ? (
                     <tr>
                       <td
                         colSpan={5}
@@ -439,20 +450,20 @@ export default function AccountingPanel() {
                       </td>
                     </tr>
                   ) : (
-                    expenses.map((e, i) => {
-                      const run = expenses
+                    chronoExpenses.map((e, i) => {
+                      const run = chronoExpenses
                         .slice(0, i + 1)
-                        .reduce((a, x) => a + (x.amount || 0), 0);
+                        .reduce((a, x) => a + (Number(x.amount) || 0), 0);
                       return (
-                        <tr key={i} className="hover:bg-neutral-50 dark:hover:bg-slate-800/40">
+                        <tr key={e.id || i} className="hover:bg-neutral-50 dark:hover:bg-slate-800/40">
                           <td className="px-5 py-3 text-subtext-color dark:text-slate-400 whitespace-nowrap">
-                            {new Date(e.date).toLocaleDateString('id-ID')}
+                            {formatDate(e.date)}
                           </td>
                           <td className="px-5 py-3 text-slate-900 dark:text-slate-100">
                             {e.category} — {e.description}
                           </td>
                           <td className="px-5 py-3 text-right font-mono tabular-nums text-error-600 dark:text-error-400">
-                            {e.amount?.toLocaleString('id-ID')}
+                            {Number(e.amount || 0).toLocaleString('id-ID')}
                           </td>
                           <td className="px-5 py-3 text-right font-mono text-slate-400">-</td>
                           <td className="px-5 py-3 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">

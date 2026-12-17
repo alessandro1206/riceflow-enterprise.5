@@ -12,12 +12,14 @@ export default function ReportPanel() {
   const [period, setPeriod] = useState<'weekly' | 'monthly'>('monthly');
   const [data, setData] = useState<ReportData>({ purchases: [], sales: [], expenses: [] });
   const [loading, setLoading] = useState(true);
-  const [selectedMonth, setSelectedMonth] = useState(() => {
+  const currentYearMonth = () => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  });
+  };
+  const [selectedMonth, setSelectedMonth] = useState(currentYearMonth);
 
   useEffect(() => {
+    let cancelled = false;
     const h = getAuthHeaders();
     setLoading(true);
     Promise.all([
@@ -32,24 +34,43 @@ export default function ReportPanel() {
         .catch(() => []),
     ])
       .then(([p, s, e]) => {
-        setData({ purchases: p, sales: s, expenses: e });
+        if (cancelled) return;
+        setData({
+          purchases: Array.isArray(p) ? p : [],
+          sales: Array.isArray(s) ? s : [],
+          expenses: Array.isArray(e) ? e : [],
+        });
         setLoading(false);
       })
-      .catch(() => setLoading(false));
+      .catch(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const filterByPeriod = (items: any[], dateField: string = 'created_at') => {
+  const safeSelectedMonth = /^\d{4}-\d{2}$/.test(selectedMonth)
+    ? selectedMonth
+    : currentYearMonth();
+
+  const filterByPeriod = (items: any[], dateField: string = 'date') => {
+    if (!Array.isArray(items)) return [];
     const now = new Date();
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 0, 0, 0, 0);
+    const [year, month] = safeSelectedMonth.split('-').map(Number);
+
     return items.filter((item) => {
-      const d = new Date(item[dateField] || item.date || item.created_at);
+      const rawDate = item?.[dateField] || item?.date || item?.created_at;
+      if (!rawDate) return false;
+      const d = new Date(rawDate);
+      if (Number.isNaN(d.getTime())) return false;
+      const localDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
       if (period === 'weekly') {
-        const weekAgo = new Date(now);
-        weekAgo.setDate(weekAgo.getDate() - 7);
-        return d >= weekAgo && d <= now;
-      } else {
-        const [year, month] = selectedMonth.split('-').map(Number);
-        return d.getFullYear() === year && d.getMonth() + 1 === month;
+        return localDay >= weekStart && localDay <= todayEnd;
       }
+      return d.getFullYear() === year && d.getMonth() + 1 === month;
     });
   };
 
@@ -76,7 +97,7 @@ export default function ReportPanel() {
       ? `Minggu Ini (${new Date(Date.now() - 7 * 86400000).toLocaleDateString(
           'id-ID'
         )} - ${new Date().toLocaleDateString('id-ID')})`
-      : new Date(`${selectedMonth}-01`).toLocaleDateString('id-ID', {
+      : new Date(`${safeSelectedMonth}-01T00:00:00`).toLocaleDateString('id-ID', {
           month: 'long',
           year: 'numeric',
         });
@@ -132,8 +153,8 @@ export default function ReportPanel() {
           {period === 'monthly' && (
             <input
               type="month"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
+              value={safeSelectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value || currentYearMonth())}
               className="h-10 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-800 rounded-md font-semibold text-caption text-slate-800 dark:text-slate-200"
             />
           )}
@@ -332,25 +353,25 @@ export default function ReportPanel() {
 
         {/* Transaction Details */}
         <div className="p-6 sm:p-8 pt-2 print:pt-6">
-          <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
+          <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white print:text-slate-900 mb-4 flex items-center gap-2">
             <Lucide.List className="w-4 h-4 text-subtext-color" />
             Detail Transaksi Periode Ini
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 print:grid-cols-3">
-            <div className="bg-neutral-50 dark:bg-slate-800/50 rounded-md p-4 border border-neutral-border dark:border-slate-700">
-              <p className="text-[11px] font-bold text-brand-700 dark:text-brand-400 uppercase tracking-wider mb-3">
+            <div className="bg-neutral-50 dark:bg-slate-800/50 print:bg-white rounded-md p-4 border border-neutral-border dark:border-slate-700 print:border-neutral-200">
+              <p className="text-[11px] font-bold text-brand-700 dark:text-brand-400 print:text-brand-800 uppercase tracking-wider mb-3">
                 Penjualan ({filteredSales.length})
               </p>
-              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
+              <div className="space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible custom-scrollbar">
                 {filteredSales.length === 0 && (
                   <p className="text-caption text-subtext-color italic">Tidak ada data</p>
                 )}
                 {filteredSales.map((s: any, i: number) => (
                   <div key={i} className="flex justify-between text-caption gap-2">
-                    <span className="text-slate-700 dark:text-slate-300 truncate">
+                    <span className="text-slate-700 dark:text-slate-300 print:text-slate-800 truncate">
                       {s.customer_name || s.item_name || 'Penjualan'}
                     </span>
-                    <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 print:text-slate-900 whitespace-nowrap">
                       {fCurrency(s.total_amount || 0)}
                     </span>
                   </div>
@@ -358,20 +379,20 @@ export default function ReportPanel() {
               </div>
             </div>
 
-            <div className="bg-neutral-50 dark:bg-slate-800/50 rounded-md p-4 border border-neutral-border dark:border-slate-700">
-              <p className="text-[11px] font-bold text-warning-700 dark:text-warning-300 uppercase tracking-wider mb-3">
+            <div className="bg-neutral-50 dark:bg-slate-800/50 print:bg-white rounded-md p-4 border border-neutral-border dark:border-slate-700 print:border-neutral-200">
+              <p className="text-[11px] font-bold text-warning-700 dark:text-warning-300 print:text-warning-800 uppercase tracking-wider mb-3">
                 Pembelian ({filteredPurchases.length})
               </p>
-              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
+              <div className="space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible custom-scrollbar">
                 {filteredPurchases.length === 0 && (
                   <p className="text-caption text-subtext-color italic">Tidak ada data</p>
                 )}
                 {filteredPurchases.map((p: any, i: number) => (
                   <div key={i} className="flex justify-between text-caption gap-2">
-                    <span className="text-slate-700 dark:text-slate-300 truncate">
+                    <span className="text-slate-700 dark:text-slate-300 print:text-slate-800 truncate">
                       {p.supplier_name || p.item_name || 'Pembelian'}
                     </span>
-                    <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 print:text-slate-900 whitespace-nowrap">
                       {fCurrency(p.total_amount || 0)}
                     </span>
                   </div>
@@ -379,20 +400,20 @@ export default function ReportPanel() {
               </div>
             </div>
 
-            <div className="bg-neutral-50 dark:bg-slate-800/50 rounded-md p-4 border border-neutral-border dark:border-slate-700">
-              <p className="text-[11px] font-bold text-error-600 dark:text-error-400 uppercase tracking-wider mb-3">
+            <div className="bg-neutral-50 dark:bg-slate-800/50 print:bg-white rounded-md p-4 border border-neutral-border dark:border-slate-700 print:border-neutral-200">
+              <p className="text-[11px] font-bold text-error-600 dark:text-error-400 print:text-error-700 uppercase tracking-wider mb-3">
                 Biaya ({filteredExpenses.length})
               </p>
-              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
+              <div className="space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible custom-scrollbar">
                 {filteredExpenses.length === 0 && (
                   <p className="text-caption text-subtext-color italic">Tidak ada data</p>
                 )}
                 {filteredExpenses.map((e: any, i: number) => (
                   <div key={i} className="flex justify-between text-caption gap-2">
-                    <span className="text-slate-700 dark:text-slate-300 truncate">
+                    <span className="text-slate-700 dark:text-slate-300 print:text-slate-800 truncate">
                       {e.description || 'Biaya'}
                     </span>
-                    <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                    <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 print:text-slate-900 whitespace-nowrap">
                       {fCurrency(e.amount || 0)}
                     </span>
                   </div>

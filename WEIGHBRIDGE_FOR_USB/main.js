@@ -26,16 +26,29 @@ function loadLocalEnv() {
 
 loadLocalEnv();
 
-let mainWindow;
+let mainWindow = null;
 let cameraCredentials = {
   user: process.env.CAMERA_USER || 'admin',
   pass: process.env.CAMERA_PASS || '',
 };
+let configuredCameraHost = null;
 let ffmpegProcess = null;
 let mjpegServer = null;
+const mjpegClients = new Set();
 let scalePort = null;
+let scaleInitInFlight = false;
+let scaleBootstrapped = false;
+let ipcRegistered = false;
 let latestScaleReading = { weight: 0, stable: false, unit: 'KG', updatedAt: 0 };
+
 const MJPEG_PORT = 9876;
+const MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024;
+const SCALE_FRESHNESS_MS = 10_000;
+const FETCH_TIMEOUT_MS = 15_000;
+
+function resetScaleReading() {
+  latestScaleReading = { weight: 0, stable: false, unit: 'KG', updatedAt: 0 };
+}
 
 function sendLog(msg) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -44,23 +57,182 @@ function sendLog(msg) {
   console.log(`[MAIN] ${msg}`);
 }
 
+function isPrivateIPv4(host) {
+  const parts = host.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 127 && parts[1] === 0 && parts[2] === 0 && parts[3] === 1) return true;
+  return false;
+}
+
+function validateCameraHost(rawHost) {
+  if (typeof rawHost !== 'string') {
+    throw new Error('IP/Host kamera wajib diisi.');
+  }
+  const host = rawHost.trim();
+  if (!host || host.length > 253) {
+    throw new Error('IP/Host kamera tidak valid.');
+  }
+  if (/[\x00-\x1f\x7f\s@/\\?#:;'"<>|]/.test(host)) {
+    throw new Error('IP/Host kamera mengandung karakter yang tidak diizinkan.');
+  }
+
+  const ipv4Regex = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+  const allowPublic = String(process.env.ALLOW_PUBLIC_CAMERA_HOST || '').toLowerCase() === 'true';
+
+  if (ipv4Regex.test(host)) {
+    if (host === '169.254.169.254') {
+      throw new Error('Alamat metadata cloud tidak diizinkan.');
+    }
+    if (!allowPublic && !isPrivateIPv4(host)) {
+      throw new Error(
+        'Hanya IP kamera LAN privat (192.168.x.x / 10.x.x.x / 172.16-31.x.x) yang diizinkan.'
+      );
+    }
+    return host;
+  }
+
+  const localHostRegex = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.(?:local|lan))?$/;
+  const generalHostRegex =
+    /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+
+  if (localHostRegex.test(host) || (allowPublic && generalHostRegex.test(host))) {
+    return host;
+  }
+
+  throw new Error('Format IP/Host kamera tidak valid. Gunakan IPv4 LAN atau hostname lokal.');
+}
+
+function validateCameraPort(rawPort, defaultPort = 80) {
+  if (rawPort === undefined || rawPort === null || rawPort === '') {
+    return defaultPort;
+  }
+  const str = String(rawPort).trim();
+  if (!/^\d{1,5}$/.test(str)) {
+    throw new Error('Port kamera harus berupa angka 1–65535.');
+  }
+  const port = Number(str);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Port kamera harus berada pada rentang 1–65535.');
+  }
+  return port;
+}
+
+if (process.env.CAMERA_HOST) {
+  try {
+    configuredCameraHost = validateCameraHost(process.env.CAMERA_HOST);
+  } catch (err) {
+    console.warn(`[MAIN] Ignoring invalid CAMERA_HOST env value: ${err.message}`);
+  }
+}
+
+function resolveFfmpegBinary() {
+  const candidates = [
+    path.join(__dirname, 'ffmpeg.exe'),
+    process.resourcesPath ? path.join(process.resourcesPath, 'ffmpeg.exe') : null,
+    path.join(path.dirname(process.execPath), 'ffmpeg.exe'),
+    path.join(__dirname, 'ffmpeg'),
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch (_err) {
+      // ignore filesystem probe error
+    }
+  }
+  return 'ffmpeg';
+}
+
 function stopLiveFeed() {
   if (ffmpegProcess) {
     try {
       ffmpegProcess.kill('SIGTERM');
-    } catch (e) {
+    } catch (_err) {
       // ignore kill errors
     }
     ffmpegProcess = null;
   }
-  if (mjpegServer) {
+
+  for (const client of mjpegClients) {
     try {
-      mjpegServer.close();
-    } catch (e) {
-      // ignore close errors
+      client.end();
+      client.destroy();
+    } catch (_err) {
+      // ignore socket teardown errors
     }
-    mjpegServer = null;
   }
+  mjpegClients.clear();
+
+  if (!mjpegServer) {
+    return Promise.resolve();
+  }
+
+  const serverToClose = mjpegServer;
+  mjpegServer = null;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    const timer = setTimeout(finish, 1500);
+    try {
+      if (typeof serverToClose.closeAllConnections === 'function') {
+        serverToClose.closeAllConnections();
+      }
+      serverToClose.close(() => {
+        clearTimeout(timer);
+        finish();
+      });
+    } catch (_err) {
+      clearTimeout(timer);
+      finish();
+    }
+  });
+}
+
+function closeScalePort() {
+  if (!scalePort) {
+    return Promise.resolve();
+  }
+  const portToClose = scalePort;
+  scalePort = null;
+  resetScaleReading();
+
+  return new Promise((resolve) => {
+    if (!portToClose.isOpen) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    const timer = setTimeout(finish, 1500);
+    try {
+      portToClose.close(() => {
+        clearTimeout(timer);
+        finish();
+      });
+    } catch (_err) {
+      clearTimeout(timer);
+      finish();
+    }
+  });
 }
 
 const parseDigestChallenge = (header) => {
@@ -101,37 +273,161 @@ const generateDigestAuthHeader = (method, uri, challenge, user, pass) => {
 
   authHeader += `, response="${response}"`;
   if (challenge.opaque) authHeader += `, opaque="${challenge.opaque}"`;
-  if (challenge.algorithm) authHeader += `, algorithm="${challenge.algorithm}"`;
+  if (challenge.algorithm) authHeader += `, algorithm=${challenge.algorithm}`;
   return authHeader;
 };
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    title: 'BUMI MAS GROUP - Weighbridge System',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
+async function initScalePort() {
+  if (scaleInitInFlight) {
+    sendLog('Koneksi timbangan sedang dalam proses inisialisasi...');
+    return;
+  }
+  scaleInitInFlight = true;
+
+  try {
+    await closeScalePort();
+
+    const PORT_NAME = process.env.SCALE_PORT || 'COM4';
+    const BAUD_RATE = parseInt(process.env.SCALE_BAUD || '9600', 10) || 9600;
+    console.log(`[SCALE] Attempting to connect to ${PORT_NAME} @ ${BAUD_RATE}...`);
+
+    const portInstance = new SerialPort({
+      path: PORT_NAME,
+      baudRate: BAUD_RATE,
+      dataBits: 8,
+      stopBits: 1,
+      parity: 'none',
+      autoOpen: false,
+    });
+    scalePort = portInstance;
+
+    const parser = portInstance.pipe(new ReadlineParser({ delimiter: '\r\n' }));
+
+    portInstance.open((err) => {
+      if (err) {
+        resetScaleReading();
+        console.log(`[SCALE] Failed to open ${PORT_NAME}:`, err.message);
+        SerialPort.list()
+          .then((ports) => {
+            const portList = ports.map((p) => p.path).join(', ');
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('scale-status', {
+                connected: false,
+                error: `Gagal membuka ${PORT_NAME}: ${err.message}. Port tersedia: ${
+                  portList || 'None'
+                }`,
+              });
+            }
+          })
+          .catch((listErr) => {
+            console.log('[SCALE] Failed to enumerate serial ports:', listErr.message);
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('scale-status', {
+                connected: false,
+                error: `Gagal membuka ${PORT_NAME}: ${err.message}`,
+              });
+            }
+          });
+        return;
+      }
+
+      console.log(`[SCALE] CAS 200i connected on ${PORT_NAME} @ ${BAUD_RATE} baud`);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('scale-status', { connected: true, port: PORT_NAME });
+      }
+    });
+
+    parser.on('data', (rawData) => {
+      const trimmed = String(rawData || '').trim();
+      if (!trimmed) return;
+
+      const match = trimmed.match(/([+-]?\d+(?:\.\d+)?)/);
+      if (!match) return;
+
+      const weight = parseFloat(match[1]);
+      if (!Number.isFinite(weight) || weight < 0) return;
+
+      const hasExplicitStable = /\b(?:ST|GS)\b/i.test(trimmed);
+      const hasUnstableOrOverload = /\b(?:US|OL)\b/i.test(trimmed);
+      const isStable = hasExplicitStable && !hasUnstableOrOverload;
+
+      latestScaleReading = {
+        weight,
+        stable: isStable,
+        unit: 'KG',
+        updatedAt: Date.now(),
+      };
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('scale-data', {
+          weight,
+          raw: trimmed,
+          stable: isStable,
+          unit: 'KG',
+        });
+      }
+    });
+
+    portInstance.on('error', (err) => {
+      resetScaleReading();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('scale-status', { connected: false, error: err.message });
+      }
+    });
+
+    portInstance.on('close', () => {
+      resetScaleReading();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('scale-status', { connected: false });
+      }
+    });
+  } catch (err) {
+    resetScaleReading();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('scale-status', { connected: false, error: err.message });
+    }
+  } finally {
+    scaleInitInFlight = false;
+  }
+}
+
+function registerIpcHandlers() {
+  if (ipcRegistered) return;
+  ipcRegistered = true;
 
   ipcMain.on('set-camera-auth', (_event, creds) => {
-    if (creds && typeof creds.user === 'string' && typeof creds.pass === 'string') {
-      console.log('[MAIN] Updating camera credentials via IPC:', creds.user);
-      cameraCredentials = { user: creds.user, pass: creds.pass };
+    if (!creds || typeof creds !== 'object') return;
+    if (typeof creds.user === 'string' && typeof creds.pass === 'string') {
+      const trimmedUser = creds.user.trim();
+      if (trimmedUser) {
+        cameraCredentials = { user: trimmedUser, pass: creds.pass };
+        sendLog(`Kredensial kamera diperbarui untuk user: ${trimmedUser}`);
+      }
+    }
+    if (typeof creds.host === 'string' && creds.host.trim()) {
+      try {
+        configuredCameraHost = validateCameraHost(creds.host);
+      } catch (err) {
+        sendLog(`Host kamera diabaikan: ${err.message}`);
+      }
     }
   });
 
+  ipcMain.on('retry-scale', () => {
+    sendLog('Mencoba menghubungkan ulang timbangan RS-232...');
+    initScalePort();
+  });
+
   ipcMain.handle('get-snapshot', async (_event, ip, port = 80) => {
-    const httpPort = parseInt(port, 10) || 80;
-    sendLog(`Mulai ambil snapshot dari ${ip}:${httpPort}...`);
+    const validHost = validateCameraHost(ip);
+    const httpPort = validateCameraPort(port, 80);
+    configuredCameraHost = validHost;
+    sendLog(`Mulai ambil snapshot dari ${validHost}:${httpPort}...`);
 
     return new Promise((resolve, reject) => {
       const snapshotPath = '/cgi-bin/snapshot.cgi?channel=1';
       const options = {
-        host: ip,
+        host: validHost,
         port: httpPort,
         path: snapshotPath,
         method: 'GET',
@@ -143,10 +439,16 @@ function createWindow() {
         if (authHeader) reqOptions.headers = { Authorization: authHeader };
 
         const req = http.request(reqOptions, (res) => {
+          res.on('error', (streamErr) => {
+            sendLog(`Error stream snapshot: ${streamErr.message}`);
+            reject(new Error(`Error membaca snapshot: ${streamErr.message}`));
+          });
+
           if (res.statusCode === 401) {
+            res.resume();
             if (isRetry) {
               sendLog('Error: Autentikasi tetap gagal setelah retry (401).');
-              reject(new Error('Gagal Login (401). Periksa username/password.'));
+              reject(new Error('Gagal Login (401). Periksa username/password kamera.'));
               return;
             }
 
@@ -182,14 +484,29 @@ function createWindow() {
           }
 
           if (res.statusCode !== 200) {
+            res.resume();
             sendLog(`Error Kamera: HTTP ${res.statusCode}`);
             reject(new Error(`Kamera mengembalikan error HTTP ${res.statusCode}`));
             return;
           }
 
           const data = [];
-          res.on('data', (chunk) => data.push(chunk));
+          let totalBytes = 0;
+          let aborted = false;
+
+          res.on('data', (chunk) => {
+            totalBytes += chunk.length;
+            if (totalBytes > MAX_SNAPSHOT_BYTES) {
+              aborted = true;
+              req.destroy();
+              reject(new Error('Ukuran snapshot melebihi batas maksimum 10 MB.'));
+              return;
+            }
+            data.push(chunk);
+          });
+
           res.on('end', () => {
+            if (aborted) return;
             const buffer = Buffer.concat(data);
             sendLog(`Snapshot Berhasil! (${(buffer.length / 1024).toFixed(1)} KB)`);
             resolve(`data:image/jpeg;base64,${buffer.toString('base64')}`);
@@ -218,125 +535,164 @@ function createWindow() {
   });
 
   ipcMain.handle('start-live-feed', async (_event, ip) => {
-    console.log(`[MAIN] Starting RTSP live feed for: ${ip}`);
-    stopLiveFeed();
+    let validHost;
+    try {
+      validHost = validateCameraHost(ip);
+    } catch (err) {
+      sendLog(`Live feed ditolak: ${err.message}`);
+      return { success: false, error: err.message };
+    }
+
+    configuredCameraHost = validHost;
+    sendLog(`Memulai RTSP live feed untuk ${validHost}...`);
+    await stopLiveFeed();
 
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (!settled) {
+          settled = true;
+          resolve(result);
+        }
+      };
+
       const encodedUser = encodeURIComponent(cameraCredentials.user);
       const encodedPass = encodeURIComponent(cameraCredentials.pass);
-      const rtspUrl = `rtsp://${encodedUser}:${encodedPass}@${ip}:554/cam/realmonitor?channel=1&subtype=1`;
-      let mjpegClients = [];
+      const rtspUrl = `rtsp://${encodedUser}:${encodedPass}@${validHost}:554/cam/realmonitor?channel=1&subtype=1`;
 
-      mjpegServer = http.createServer((req, res) => {
-        res.writeHead(200, {
+      const server = http.createServer((req, res) => {
+        const origin = req.headers.origin;
+        if (origin && origin !== 'null' && !origin.startsWith('file://')) {
+          res.writeHead(403, { 'Content-Type': 'text/plain' });
+          res.end('Forbidden');
+          return;
+        }
+
+        const headers = {
           'Cache-Control':
             'no-store, no-cache, must-revalidate, pre-check=0, post-check=0, max-age=0',
           Pragma: 'no-cache',
           Connection: 'close',
           'Content-Type': 'multipart/x-mixed-replace; boundary=--myboundary',
-          'Access-Control-Allow-Origin': '*',
-        });
-        mjpegClients.push(res);
+        };
+        if (origin) {
+          headers['Access-Control-Allow-Origin'] = origin === 'null' ? 'null' : origin;
+        }
+
+        res.writeHead(200, headers);
+        mjpegClients.add(res);
         req.on('close', () => {
-          mjpegClients = mjpegClients.filter((c) => c !== res);
+          mjpegClients.delete(res);
         });
       });
 
-      mjpegServer.listen(MJPEG_PORT, '127.0.0.1', () => {
-        console.log(`[MAIN] MJPEG server running on http://127.0.0.1:${MJPEG_PORT}`);
+      mjpegServer = server;
+
+      server.on('error', (err) => {
+        sendLog(`MJPEG Server Error: ${err.message}`);
+        stopLiveFeed();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('live-feed-error', `MJPEG Server Error: ${err.message}`);
+        }
+        finish({ success: false, error: err.message });
       });
 
-      try {
-        ffmpegProcess = spawn(
-          'ffmpeg',
-          [
-            '-rtsp_transport',
-            'tcp',
-            '-i',
-            rtspUrl,
-            '-f',
-            'mjpeg',
-            '-q:v',
-            '5',
-            '-r',
-            '10',
-            '-s',
-            '640x480',
-            '-an',
-            'pipe:1',
-          ],
-          { stdio: ['ignore', 'pipe', 'pipe'] }
-        );
+      server.listen(MJPEG_PORT, '127.0.0.1', () => {
+        const ffmpegBin = resolveFfmpegBinary();
+        sendLog(`MJPEG server aktif di http://127.0.0.1:${MJPEG_PORT} (ffmpeg: ${ffmpegBin})`);
 
-        let buffer = Buffer.alloc(0);
-        const JPEG_START = Buffer.from([0xff, 0xd8]);
-        const JPEG_END = Buffer.from([0xff, 0xd9]);
+        try {
+          ffmpegProcess = spawn(
+            ffmpegBin,
+            [
+              '-rtsp_transport',
+              'tcp',
+              '-i',
+              rtspUrl,
+              '-f',
+              'mjpeg',
+              '-q:v',
+              '5',
+              '-r',
+              '10',
+              '-s',
+              '640x480',
+              '-an',
+              'pipe:1',
+            ],
+            { stdio: ['ignore', 'pipe', 'pipe'] }
+          );
 
-        ffmpegProcess.stdout.on('data', (chunk) => {
-          buffer = Buffer.concat([buffer, chunk]);
-          let startIdx = 0;
+          let buffer = Buffer.alloc(0);
+          const JPEG_START = Buffer.from([0xff, 0xd8]);
+          const JPEG_END = Buffer.from([0xff, 0xd9]);
 
-          while (true) {
-            const start = buffer.indexOf(JPEG_START, startIdx);
-            if (start === -1) break;
-            const end = buffer.indexOf(JPEG_END, start + 2);
-            if (end === -1) break;
+          ffmpegProcess.stdout.on('data', (chunk) => {
+            buffer = Buffer.concat([buffer, chunk]);
+            let startIdx = 0;
 
-            const frame = buffer.slice(start, end + 2);
-            mjpegClients.forEach((client) => {
-              try {
-                client.write(
-                  `--myboundary\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`
-                );
-                client.write(frame);
-                client.write('\r\n');
-              } catch (e) {
-                // client disconnected
+            while (true) {
+              const start = buffer.indexOf(JPEG_START, startIdx);
+              if (start === -1) break;
+              const end = buffer.indexOf(JPEG_END, start + 2);
+              if (end === -1) break;
+
+              const frame = buffer.slice(start, end + 2);
+              for (const client of mjpegClients) {
+                try {
+                  client.write(
+                    `--myboundary\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`
+                  );
+                  client.write(frame);
+                  client.write('\r\n');
+                } catch (_err) {
+                  mjpegClients.delete(client);
+                }
               }
-            });
 
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send(
-                'live-frame',
-                `data:image/jpeg;base64,${frame.toString('base64')}`
-              );
+              startIdx = end + 2;
             }
-            startIdx = end + 2;
-          }
 
-          if (startIdx > 0) buffer = buffer.slice(startIdx);
-          if (buffer.length > 5 * 1024 * 1024) buffer = Buffer.alloc(0);
-        });
+            if (startIdx > 0) buffer = buffer.slice(startIdx);
+            if (buffer.length > 5 * 1024 * 1024) buffer = Buffer.alloc(0);
+          });
 
-        ffmpegProcess.stderr.on('data', (data) => {
-          const msg = data.toString();
-          if (msg.includes('Error') || msg.includes('error')) {
-            console.log('[FFMPEG ERROR]', msg.trim());
-          }
-        });
+          ffmpegProcess.stderr.on('data', (data) => {
+            const msg = data.toString();
+            if (msg.includes('Error') || msg.includes('error')) {
+              console.log('[FFMPEG ERROR]', msg.trim());
+            }
+          });
 
-        ffmpegProcess.on('close', (code) => {
-          console.log(`[MAIN] ffmpeg exited with code ${code}`);
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('live-feed-stopped');
-          }
-        });
+          ffmpegProcess.on('close', (code) => {
+            console.log(`[MAIN] ffmpeg exited with code ${code}`);
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('live-feed-stopped');
+            }
+          });
 
-        ffmpegProcess.on('error', (err) => {
-          console.log('[MAIN] ffmpeg spawn error:', err.message);
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send(
-              'live-feed-error',
-              'ffmpeg tidak ditemukan. Jalankan unduh_ffmpeg.ps1 terlebih dahulu.'
-            );
-          }
-        });
+          ffmpegProcess.on('error', (err) => {
+            console.log('[MAIN] ffmpeg spawn error:', err.message);
+            stopLiveFeed();
+            const message = 'ffmpeg tidak ditemukan. Jalankan unduh_ffmpeg.ps1 terlebih dahulu.';
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('live-feed-error', message);
+            }
+            finish({ success: false, error: message });
+          });
 
-        resolve({ success: true, url: `http://127.0.0.1:${MJPEG_PORT}` });
-      } catch (err) {
-        resolve({ success: false, error: err.message });
-      }
+          finish({ success: true, url: `http://127.0.0.1:${MJPEG_PORT}` });
+        } catch (err) {
+          stopLiveFeed();
+          finish({ success: false, error: err.message });
+        }
+      });
     });
+  });
+
+  ipcMain.handle('stop-live-feed', async () => {
+    await stopLiveFeed();
+    return { success: true };
   });
 
   ipcMain.handle('run-local-ai', async (_event, input) => {
@@ -349,6 +705,10 @@ function createWindow() {
       }
 
       const rawImage = typeof input === 'string' ? input : input?.imageBase64 || '';
+      const mimeMatch = rawImage.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,/i);
+      const mimeType = mimeMatch
+        ? mimeMatch[1].toLowerCase().replace('image/jpg', 'image/jpeg')
+        : 'image/jpeg';
       const base64Data = rawImage.includes('base64,') ? rawImage.split('base64,')[1] : rawImage;
       if (!base64Data) {
         return { success: false, error: 'No image data provided' };
@@ -365,7 +725,7 @@ function createWindow() {
               },
               {
                 inline_data: {
-                  mime_type: 'image/jpeg',
+                  mime_type: mimeType,
                   data: base64Data,
                 },
               },
@@ -381,11 +741,12 @@ function createWindow() {
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const errorText = await response.text();
-        sendLog(`Gemini API Error: ${response.status} - ${errorText}`);
+        sendLog(`Gemini API Error: ${response.status} - ${errorText.slice(0, 300)}`);
         return { success: false, error: `Gemini API Error: ${response.status}` };
       }
 
@@ -396,19 +757,40 @@ function createWindow() {
         return { success: false, error: 'No plate recognized in image.', engine: 'Gemini-2.5-Flash' };
       }
 
-      const plate = plateText.replace(/\n/g, '').trim();
+      const plate = plateText.replace(/\r?\n/g, ' ').trim();
       sendLog(`Gemini AI Berhasil: ${plate}`);
 
       const webhookUrl = process.env.WEIGHBRIDGE_API_URL;
       const webhookKey = process.env.WEIGHBRIDGE_API_KEY;
-      const gross = typeof input === 'object' ? Number(input.gross || 0) : 0;
-      const tare = typeof input === 'object' ? Number(input.tare || 0) : 0;
-      const net =
-        typeof input === 'object' && input.net !== undefined
-          ? Number(input.net)
-          : gross > 0 && tare > 0
-          ? gross - tare
-          : latestScaleReading.weight;
+      const rawGross = typeof input === 'object' && input !== null ? Number(input.gross || 0) : 0;
+      const rawTare = typeof input === 'object' && input !== null ? Number(input.tare || 0) : 0;
+      const gross = Number.isFinite(rawGross) && rawGross >= 0 ? rawGross : 0;
+      const tare = Number.isFinite(rawTare) && rawTare >= 0 ? rawTare : 0;
+
+      const readingAgeMs = Date.now() - latestScaleReading.updatedAt;
+      const hasFreshStableScale =
+        latestScaleReading.updatedAt > 0 &&
+        readingAgeMs < SCALE_FRESHNESS_MS &&
+        latestScaleReading.stable &&
+        latestScaleReading.weight > 0;
+
+      let net = 0;
+      if (typeof input === 'object' && input !== null && input.net !== undefined && input.net !== '') {
+        const parsedNet = Number(input.net);
+        net = Number.isFinite(parsedNet) && parsedNet >= 0 ? parsedNet : 0;
+      } else if (gross > 0 && tare >= 0 && gross >= tare) {
+        net = gross - tare;
+      } else if (hasFreshStableScale) {
+        net = latestScaleReading.weight;
+      } else if (latestScaleReading.weight > 0) {
+        sendLog(
+          'Peringatan: Pembacaan timbangan tidak stabil atau sudah kedaluwarsa (>10 detik); berat netto dikirim sebagai 0 (pending_weight).'
+        );
+      }
+
+      let webhookSent = false;
+      let webhookStatus = null;
+      let webhookError = null;
 
       if (webhookUrl && webhookKey) {
         const payload = {
@@ -416,21 +798,46 @@ function createWindow() {
           gross,
           tare,
           net,
-          scale_stable: latestScaleReading.stable,
+          scale_stable: hasFreshStableScale,
           status: net > 0 ? 'completed' : 'pending_weight',
         };
 
-        fetch(webhookUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-API-KEY': webhookKey,
-          },
-          body: JSON.stringify(payload),
-        })
-          .then((r) => r.json())
-          .then((resData) => sendLog(`Webhook Terkirim ke Cloud: ${JSON.stringify(resData)}`))
-          .catch((err) => sendLog(`Error Webhook Cloud: ${err.message}`));
+        try {
+          const webhookRes = await fetch(webhookUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-API-KEY': webhookKey,
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          });
+          webhookStatus = webhookRes.status;
+          const rawBody = await webhookRes.text();
+          let parsedBody = rawBody;
+          try {
+            parsedBody = JSON.parse(rawBody);
+          } catch (_err) {
+            // keep text preview
+          }
+
+          if (!webhookRes.ok) {
+            webhookError = `HTTP ${webhookRes.status}`;
+            sendLog(
+              `Error Webhook Cloud (HTTP ${webhookRes.status}): ${
+                typeof parsedBody === 'string'
+                  ? parsedBody.slice(0, 200)
+                  : JSON.stringify(parsedBody)
+              }`
+            );
+          } else {
+            webhookSent = true;
+            sendLog(`Webhook Terkirim ke Cloud (HTTP ${webhookRes.status}): ${JSON.stringify(parsedBody)}`);
+          }
+        } catch (err) {
+          webhookError = err.message;
+          sendLog(`Error Webhook Cloud: ${err.message}`);
+        }
       } else {
         sendLog('Webhook dilewati (WEIGHBRIDGE_API_URL / WEIGHBRIDGE_API_KEY belum diset).');
       }
@@ -442,22 +849,57 @@ function createWindow() {
         score: 0.99,
         method: 'Gemini-2.5-Flash',
         model: 'gemini-2.5-flash',
+        webhookSent,
+        webhookStatus,
+        webhookError,
       };
     } catch (err) {
       sendLog(`Gemini AI Error: ${err.message}`);
       return { success: false, error: err.message };
     }
   });
+}
 
-  ipcMain.handle('stop-live-feed', async () => {
-    stopLiveFeed();
-    return { success: true };
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 960,
+    minHeight: 680,
+    title: 'PP BUMI MAS - Weighbridge System',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!targetUrl.startsWith('file://')) {
+      event.preventDefault();
+      sendLog(`Navigasi eksternal diblokir: ${targetUrl}`);
+    }
   });
 
   mainWindow.webContents.on('login', (event, _details, authInfo, callback) => {
     event.preventDefault();
-    console.log(`[MAIN] Auth Challenge from: ${authInfo.host} (${authInfo.scheme})`);
-    callback(cameraCredentials.user, cameraCredentials.pass);
+    const challengeHost = String(authInfo.host || '')
+      .split(':')[0]
+      .toLowerCase();
+    if (
+      configuredCameraHost &&
+      challengeHost === configuredCameraHost.toLowerCase() &&
+      cameraCredentials.pass
+    ) {
+      console.log(`[MAIN] Authorized camera challenge for ${challengeHost} (${authInfo.scheme})`);
+      callback(cameraCredentials.user, cameraCredentials.pass);
+    } else {
+      console.warn(`[MAIN] Blocked auth challenge for unauthorized host: ${challengeHost}`);
+      callback();
+    }
   });
 
   mainWindow.webContents.on('did-finish-load', () => {
@@ -470,108 +912,20 @@ function createWindow() {
   const indexPath = path.join(__dirname, 'web', 'index.html');
   mainWindow.loadFile(indexPath);
 
-  function initScalePort() {
-    if (scalePort && scalePort.isOpen) {
-      scalePort.close();
-    }
-
-    const PORT_NAME = process.env.SCALE_PORT || 'COM4';
-    const BAUD_RATE = parseInt(process.env.SCALE_BAUD || '9600', 10);
-    console.log(`[SCALE] Attempting to connect to ${PORT_NAME} @ ${BAUD_RATE}...`);
-
-    try {
-      scalePort = new SerialPort({
-        path: PORT_NAME,
-        baudRate: BAUD_RATE,
-        dataBits: 8,
-        stopBits: 1,
-        parity: 'none',
-        autoOpen: false,
-      });
-
-      const parser = scalePort.pipe(new ReadlineParser({ delimiter: '\r\n' }));
-
-      scalePort.open((err) => {
-        if (err) {
-          console.log(`[SCALE] Failed to open ${PORT_NAME}:`, err.message);
-          SerialPort.list().then((ports) => {
-            const portList = ports.map((p) => p.path).join(', ');
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send('scale-status', {
-                connected: false,
-                error: `Gagal membuka ${PORT_NAME}: ${err.message}. Port tersedia: ${
-                  portList || 'None'
-                }`,
-              });
-            }
-          });
-          return;
-        }
-
-        console.log(`[SCALE] CAS 200i connected on ${PORT_NAME} @ ${BAUD_RATE} baud`);
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('scale-status', { connected: true, port: PORT_NAME });
-        }
-      });
-
-      parser.on('data', (rawData) => {
-        const trimmed = rawData.trim();
-        const match = trimmed.match(/([+-]?\d+\.?\d*)/);
-        if (match) {
-          const weight = parseFloat(match[1]);
-          if (!isNaN(weight)) {
-            const isStable = trimmed.includes('ST') || !trimmed.includes('US');
-            latestScaleReading = {
-              weight,
-              stable: isStable,
-              unit: 'KG',
-              updatedAt: Date.now(),
-            };
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send('scale-data', {
-                weight,
-                raw: trimmed,
-                stable: isStable,
-                unit: 'KG',
-              });
-            }
-          }
-        }
-      });
-
-      scalePort.on('error', (err) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('scale-status', { connected: false, error: err.message });
-        }
-      });
-
-      scalePort.on('close', () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('scale-status', { connected: false });
-        }
-      });
-    } catch (err) {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('scale-status', { connected: false, error: err.message });
-      }
-    }
+  if (!scaleBootstrapped) {
+    scaleBootstrapped = true;
+    setTimeout(() => initScalePort(), 2000);
   }
-
-  setTimeout(() => initScalePort(), 2000);
-
-  ipcMain.on('retry-scale', () => {
-    console.log('[MAIN] Manual scale retry requested');
-    initScalePort();
-  });
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  registerIpcHandlers();
+  createWindow();
+});
 
-app.on('window-all-closed', () => {
-  stopLiveFeed();
-  if (scalePort && scalePort.isOpen) {
-    scalePort.close();
-  }
+app.on('window-all-closed', async () => {
+  await stopLiveFeed();
+  await closeScalePort();
   if (process.platform !== 'darwin') {
     app.quit();
   }

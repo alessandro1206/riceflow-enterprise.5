@@ -6,22 +6,45 @@ export default function PaymentsPanel() {
   const [payments, setPayments] = useState<any[]>([]);
   const [reorders, setReorders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [paying, setPaying] = useState<number | null>(null);
+  const [savingDueDate, setSavingDueDate] = useState(false);
   const [dueDateModal, setDueDateModal] = useState<any>(null);
   const [dueDateInput, setDueDateInput] = useState('');
 
   const fetchData = async () => {
     setLoading(true);
+    setLoadFailed(false);
+    setErrorMsg('');
     try {
       const h = getAuthHeaders();
       const [pRes, rRes] = await Promise.all([
         fetch(`${API_BASE}/api/finance/payments/pending`, { headers: h }),
         fetch(`${API_BASE}/api/finance/reorder-suggestions`, { headers: h }),
       ]);
-      if (pRes.ok) setPayments(await pRes.json());
-      if (rRes.ok) setReorders(await rRes.json());
-    } catch (e) {
-      console.error(e);
+      const errors: string[] = [];
+      if (pRes.ok) {
+        const d = await pRes.json();
+        setPayments(Array.isArray(d) ? d : []);
+      } else {
+        const err = await pRes.json().catch(() => ({}));
+        errors.push(err.error || err.msg || `Tagihan (HTTP ${pRes.status})`);
+      }
+      if (rRes.ok) {
+        const d = await rRes.json();
+        setReorders(Array.isArray(d) ? d : []);
+      } else {
+        const err = await rRes.json().catch(() => ({}));
+        errors.push(err.error || err.msg || `Reorder (HTTP ${rRes.status})`);
+      }
+      if (errors.length > 0) {
+        setLoadFailed(true);
+        setErrorMsg(`Gagal memuat data tagihan/reorder: ${errors.join('; ')}`);
+      }
+    } catch {
+      setLoadFailed(true);
+      setErrorMsg('Server ERP tidak terjangkau. Periksa koneksi jaringan lalu klik Refresh Data.');
     }
     setLoading(false);
   };
@@ -32,6 +55,7 @@ export default function PaymentsPanel() {
 
   const handleMarkPaid = async (id: number) => {
     setPaying(id);
+    setErrorMsg('');
     try {
       const res = await fetch(`${API_BASE}/api/finance/purchases/${id}/pay`, {
         method: 'POST',
@@ -39,25 +63,37 @@ export default function PaymentsPanel() {
       });
       if (res.ok) {
         setPayments((prev) => prev.filter((p) => p.id !== id));
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setErrorMsg(err.error || err.msg || `Gagal menandai lunas (HTTP ${res.status}).`);
       }
-    } catch (e) {
-      console.error(e);
+    } catch {
+      setErrorMsg('Gagal menghubungi server saat menandai tagihan lunas.');
     }
     setPaying(null);
   };
 
   const handleSetDueDate = async () => {
-    if (!dueDateModal || !dueDateInput) return;
+    if (!dueDateModal || !dueDateInput || savingDueDate) return;
+    setSavingDueDate(true);
+    setErrorMsg('');
     try {
-      await fetch(`${API_BASE}/api/finance/purchases/${dueDateModal.id}/due-date`, {
+      const res = await fetch(`${API_BASE}/api/finance/purchases/${dueDateModal.id}/due-date`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ due_date: dueDateInput }),
       });
-      setDueDateModal(null);
-      fetchData();
-    } catch (e) {
-      console.error(e);
+      if (res.ok) {
+        setDueDateModal(null);
+        fetchData();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setErrorMsg(err.error || err.msg || `Gagal menyimpan jatuh tempo (HTTP ${res.status}).`);
+      }
+    } catch {
+      setErrorMsg('Gagal menghubungi server saat menyimpan tanggal jatuh tempo.');
+    } finally {
+      setSavingDueDate(false);
     }
   };
 
@@ -94,6 +130,16 @@ export default function PaymentsPanel() {
           <Lucide.RefreshCw className="w-4 h-4" /> Refresh Data
         </button>
       </header>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="bg-error-50 dark:bg-error-900/30 border border-error-200 dark:border-error-800 text-error-700 dark:text-error-300 px-4 py-3 rounded-md text-body-bold flex items-center gap-2"
+        >
+          <Lucide.AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {/* 3-Card KPI Strip */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -163,7 +209,9 @@ export default function PaymentsPanel() {
         <div className="divide-y divide-neutral-100 dark:divide-slate-800">
           {payments.length === 0 && (
             <div className="p-12 text-center text-body text-subtext-color dark:text-slate-400">
-              Semua tagihan sudah lunas!
+              {loadFailed
+                ? 'Data tagihan tidak dapat dimuat dari server. Klik Refresh Data untuk mencoba lagi.'
+                : 'Semua tagihan sudah lunas!'}
             </div>
           )}
           {payments.map((p) => (
@@ -239,7 +287,7 @@ export default function PaymentsPanel() {
                   type="button"
                   onClick={() => {
                     setDueDateModal(p);
-                    setDueDateInput('');
+                    setDueDateInput(p.due_date ? String(p.due_date).slice(0, 10) : '');
                   }}
                   className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-caption-bold rounded-md transition-colors"
                 >
@@ -281,7 +329,9 @@ export default function PaymentsPanel() {
         <div className="divide-y divide-neutral-100 dark:divide-slate-800">
           {reorders.length === 0 && (
             <div className="p-12 text-center text-body text-subtext-color dark:text-slate-400">
-              Semua stok masih aman!
+              {loadFailed
+                ? 'Data saran reorder tidak dapat dimuat dari server.'
+                : 'Semua stok masih aman!'}
             </div>
           )}
           {reorders.map((r, i) => (
@@ -316,7 +366,10 @@ export default function PaymentsPanel() {
                   {r.shortage?.toLocaleString('id-ID')} kg
                 </p>
                 <p className="text-caption font-mono tabular-nums text-subtext-color dark:text-slate-400 mt-0.5">
-                  Est. biaya: Rp {(r.shortage * r.last_price_per_kg)?.toLocaleString('id-ID')}
+                  Est. biaya: Rp{' '}
+                  {(
+                    Number(r.shortage || 0) * Number(r.last_price_per_kg || 0)
+                  ).toLocaleString('id-ID')}
                 </p>
               </div>
             </div>
@@ -352,9 +405,10 @@ export default function PaymentsPanel() {
               <button
                 type="button"
                 onClick={handleSetDueDate}
-                className="flex-1 h-11 bg-brand-800 hover:bg-brand-900 text-white font-bold rounded-md"
+                disabled={!dueDateInput || savingDueDate}
+                className="flex-1 h-11 bg-brand-800 hover:bg-brand-900 disabled:opacity-50 text-white font-bold rounded-md"
               >
-                Simpan
+                {savingDueDate ? 'Menyimpan...' : 'Simpan'}
               </button>
             </div>
           </div>

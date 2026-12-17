@@ -10,6 +10,8 @@ export default function CoreFinancePanel() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [savingExpense, setSavingExpense] = useState(false);
+  const [savingPurchase, setSavingPurchase] = useState(false);
+  const [savingSale, setSavingSale] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const [expenseForm, setExpenseForm] = useState({
@@ -48,17 +50,30 @@ export default function CoreFinancePanel() {
         fetch(`${API_BASE}/api/finance/sales`, { headers: h }),
         fetch(`${API_BASE}/api/finance/expenses`, { headers: h }),
       ]);
+      const errors: string[] = [];
       if (pR.ok) {
         const d = await pR.json();
         setPurchases(Array.isArray(d) ? d : []);
+      } else {
+        const err = await pR.json().catch(() => ({}));
+        errors.push(err.error || err.msg || `Pembelian (HTTP ${pR.status})`);
       }
       if (sR.ok) {
         const d = await sR.json();
         setSales(Array.isArray(d) ? d : []);
+      } else {
+        const err = await sR.json().catch(() => ({}));
+        errors.push(err.error || err.msg || `Penjualan (HTTP ${sR.status})`);
       }
       if (eR.ok) {
         const d = await eR.json();
         setExpenses(Array.isArray(d) ? d : []);
+      } else {
+        const err = await eR.json().catch(() => ({}));
+        errors.push(err.error || err.msg || `Biaya (HTTP ${eR.status})`);
+      }
+      if (errors.length > 0) {
+        setErrorMsg(`Gagal memuat sebagian data keuangan: ${errors.join('; ')}`);
       }
     } catch (e: any) {
       setErrorMsg(e.message || 'Gagal memuat data keuangan.');
@@ -129,9 +144,11 @@ export default function CoreFinancePanel() {
   };
 
   const handleAddPurchase = async () => {
+    if (savingPurchase) return;
     if (!purchaseForm.supplier || !purchaseForm.qty || !purchaseForm.price) {
       return alert('Mohon isi supplier, qty, dan harga.');
     }
+    setSavingPurchase(true);
     setErrorMsg('');
     try {
       const res = await fetch(`${API_BASE}/api/finance/purchases`, {
@@ -151,7 +168,7 @@ export default function CoreFinancePanel() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        return setErrorMsg(err.error || 'Gagal menyimpan pembelian.');
+        return setErrorMsg(err.error || err.msg || 'Gagal menyimpan pembelian.');
       }
       setPurchaseForm({
         supplier: '',
@@ -165,13 +182,17 @@ export default function CoreFinancePanel() {
       fetchData();
     } catch (e: any) {
       setErrorMsg(e.message);
+    } finally {
+      setSavingPurchase(false);
     }
   };
 
   const handleAddSale = async () => {
+    if (savingSale) return;
     if (!saleForm.customer || !saleForm.qty || !saleForm.price) {
       return alert('Mohon isi customer, qty, dan harga.');
     }
+    setSavingSale(true);
     setErrorMsg('');
     const qtyZak = parseFloat(saleForm.qty);
     const kgPerZak = parseFloat(saleForm.kgPerZak) || 25;
@@ -199,7 +220,7 @@ export default function CoreFinancePanel() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        return setErrorMsg(err.error || 'Gagal menyimpan penjualan.');
+        return setErrorMsg(err.error || err.msg || 'Gagal menyimpan penjualan.');
       }
       setSaleForm({
         customer: '',
@@ -214,44 +235,57 @@ export default function CoreFinancePanel() {
       fetchData();
     } catch (e: any) {
       setErrorMsg(e.message);
+    } finally {
+      setSavingSale(false);
     }
   };
 
   const totalPendapatan = sales.reduce((a, s) => a + (Number(s.total_amount) || 0), 0);
-  const pembelianBeras = purchases
-    .filter((p) => String(p.item_name || '').toLowerCase().includes('beras'))
-    .reduce((a, p) => a + (Number(p.total_amount) || 0), 0);
-  const pembelianKemasan = purchases
-    .filter(
-      (p) =>
-        String(p.item_name || '').toLowerCase().includes('kemasan') ||
-        String(p.item_name || '').toLowerCase().includes('zak')
-    )
-    .reduce((a, p) => a + (Number(p.total_amount) || 0), 0);
-  const ongkosKuli = expenses
-    .filter((e) => String(e.category || '').toLowerCase().includes('kuli'))
-    .reduce((a, e) => a + (Number(e.amount) || 0), 0);
-  const ongkosTruk = expenses
-    .filter((e) => String(e.category || '').toLowerCase().includes('truk'))
-    .reduce((a, e) => a + (Number(e.amount) || 0), 0);
-  const biayaUtilitas = expenses
-    .filter(
-      (e) =>
-        String(e.category || '').toLowerCase().includes('pln') ||
-        String(e.category || '').toLowerCase().includes('pdam')
-    )
-    .reduce((a, e) => a + (Number(e.amount) || 0), 0);
+
+  // Mutually-exclusive HPP buckets matching backend export_laba_rugi (includes Gabah & Beras, zero double-counting)
+  let pembelianBeras = 0;
+  let pembelianKemasan = 0;
+  purchases.forEach((p) => {
+    const amt = Number(p.total_amount) || 0;
+    const name = String(p.item_name || '').toLowerCase();
+    if (
+      name.includes('kemasan') ||
+      name.includes('karung') ||
+      (name.includes('zak') && !name.includes('beras') && !name.includes('gabah'))
+    ) {
+      pembelianKemasan += amt;
+    } else if (
+      name.includes('beras') ||
+      name.includes('gabah') ||
+      name.includes('gkg') ||
+      name.includes('gkp')
+    ) {
+      pembelianBeras += amt;
+    } else {
+      pembelianBeras += amt;
+    }
+  });
+
+  let ongkosKuli = 0;
+  let ongkosTruk = 0;
+  let biayaUtilitas = 0;
+  let biayaOps = 0;
+  expenses.forEach((e) => {
+    const amt = Number(e.amount) || 0;
+    const cat = String(e.category || '').toLowerCase();
+    if (cat.includes('kuli')) {
+      ongkosKuli += amt;
+    } else if (cat.includes('truk')) {
+      ongkosTruk += amt;
+    } else if (cat.includes('pln') || cat.includes('pdam')) {
+      biayaUtilitas += amt;
+    } else {
+      biayaOps += amt;
+    }
+  });
+
   const totalHPP = pembelianBeras + pembelianKemasan + ongkosKuli + ongkosTruk + biayaUtilitas;
   const labaBruto = totalPendapatan - totalHPP;
-  const biayaOps = expenses
-    .filter(
-      (e) =>
-        !String(e.category || '').toLowerCase().includes('kuli') &&
-        !String(e.category || '').toLowerCase().includes('truk') &&
-        !String(e.category || '').toLowerCase().includes('pln') &&
-        !String(e.category || '').toLowerCase().includes('pdam')
-    )
-    .reduce((a, e) => a + (Number(e.amount) || 0), 0);
   const labaBersih = labaBruto - biayaOps;
   const marginPct = totalPendapatan > 0 ? ((labaBersih / totalPendapatan) * 100).toFixed(1) : '0.0';
   const pendingPurchasesCount = purchases.filter((p) => p.payment_status !== 'Lunas').length;
@@ -414,7 +448,7 @@ export default function CoreFinancePanel() {
                     </tr>
                     <tr>
                       <td className="py-2.5 pl-4 text-subtext-color dark:text-slate-300">
-                        Pembelian Beras
+                        Pembelian Beras &amp; Gabah
                       </td>
                       <td className="py-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
                         Rp {pembelianBeras.toLocaleString('id-ID')}
@@ -652,9 +686,11 @@ export default function CoreFinancePanel() {
             <button
               type="button"
               onClick={handleAddPurchase}
-              className="w-full h-12 bg-brand-800 hover:bg-brand-900 text-white font-bold rounded-md transition-colors shadow-sm click-squish"
+              disabled={savingPurchase}
+              className="w-full h-12 bg-brand-800 hover:bg-brand-900 text-white font-bold rounded-md transition-colors shadow-sm click-squish flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              SIMPAN PEMBELIAN
+              {savingPurchase && <Lucide.Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{savingPurchase ? 'MENYIMPAN...' : 'SIMPAN PEMBELIAN'}</span>
             </button>
           </div>
 
@@ -695,7 +731,7 @@ export default function CoreFinancePanel() {
                       className="hover:bg-neutral-50 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <td className="px-5 py-3.5 text-subtext-color dark:text-slate-400 whitespace-nowrap">
-                        {new Date(p.date || Date.now()).toLocaleDateString('id-ID')}
+                        {p.date ? new Date(p.date).toLocaleDateString('id-ID') : '-'}
                       </td>
                       <td className="px-5 py-3.5 font-semibold text-slate-900 dark:text-white">
                         {p.supplier_name || '-'}
@@ -837,9 +873,11 @@ export default function CoreFinancePanel() {
             <button
               type="button"
               onClick={handleAddSale}
-              className="w-full h-12 bg-brand-800 hover:bg-brand-900 text-white font-bold rounded-md transition-colors shadow-sm click-squish"
+              disabled={savingSale}
+              className="w-full h-12 bg-brand-800 hover:bg-brand-900 text-white font-bold rounded-md transition-colors shadow-sm click-squish flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              SIMPAN PENJUALAN
+              {savingSale && <Lucide.Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{savingSale ? 'MENYIMPAN...' : 'SIMPAN PENJUALAN'}</span>
             </button>
           </div>
 
@@ -880,7 +918,7 @@ export default function CoreFinancePanel() {
                       className="hover:bg-neutral-50 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <td className="px-5 py-3.5 text-subtext-color dark:text-slate-400 whitespace-nowrap">
-                        {new Date(s.date || Date.now()).toLocaleDateString('id-ID')}
+                        {s.date ? new Date(s.date).toLocaleDateString('id-ID') : '-'}
                       </td>
                       <td className="px-5 py-3.5 font-semibold text-slate-900 dark:text-white">
                         {s.customer_name || '-'}
@@ -1037,7 +1075,7 @@ export default function CoreFinancePanel() {
                       className="hover:bg-neutral-50 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <td className="px-5 py-3.5 text-subtext-color dark:text-slate-400 text-caption whitespace-nowrap">
-                        {new Date(e.date).toLocaleDateString('id-ID')}
+                        {e.date ? new Date(e.date).toLocaleDateString('id-ID') : '-'}
                       </td>
                       <td className="px-5 py-3.5">
                         <span className="bg-neutral-100 dark:bg-slate-800 px-2.5 py-1 rounded-md text-caption-bold text-slate-700 dark:text-slate-300">

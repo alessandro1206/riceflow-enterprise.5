@@ -35,11 +35,11 @@ export default function AskRiceFlowPanel() {
         headers: getAuthHeaders(),
         body: JSON.stringify({ query: userQ }),
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && typeof data.answer === 'string') {
         setChatHistory((prev) => [...prev, { role: 'ai', text: data.answer }]);
       } else {
-        setError(data.error || 'Gagal menghubungi AI.');
+        setError(data.error || data.msg || `Gagal menghubungi AI (HTTP ${res.status}).`);
       }
     } catch (err: any) {
       setError(err.message || 'Gagal menghubungi AI.');
@@ -49,7 +49,7 @@ export default function AskRiceFlowPanel() {
   };
 
   return (
-    <div className="space-y-4 animate-fade-in flex flex-col h-[calc(100vh-8rem)] min-h-[540px]">
+    <div className="space-y-4 animate-fade-in flex flex-col h-[calc(100vh-11.5rem)] md:h-[calc(100vh-8rem)] min-h-[420px] md:min-h-[540px]">
       {/* Header Banner */}
       <div className="bg-brand-900 text-white px-6 py-5 rounded-lg flex flex-wrap justify-between items-center gap-4 shadow-sm flex-shrink-0">
         <div className="flex items-center gap-3.5">

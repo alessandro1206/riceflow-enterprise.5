@@ -85,7 +85,7 @@ export default function MediaSettingsPanel({
       } else {
         setFeedback({
           type: 'error',
-          text: `Gambar "${slot.label}" gagal divalidasi.`,
+          text: `Gambar "${slot.label}" gagal disimpan (URL tidak valid atau kapasitas penyimpanan browser penuh).`,
         });
       }
     } catch (err) {
@@ -416,6 +416,8 @@ export default function MediaSettingsPanel({
                     src={currentSrc}
                     alt={slot.label}
                     onError={(e) => {
+                      if (e.currentTarget.dataset.fallbackApplied) return;
+                      e.currentTarget.dataset.fallbackApplied = '1';
                       e.currentTarget.src = DEFAULT_BRAND_IMAGES[slot.key];
                     }}
                     className={
@@ -430,7 +432,7 @@ export default function MediaSettingsPanel({
                       <span>Mengompresi...</span>
                     </div>
                   )}
-                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-slate-900/75 text-white text-[10px] font-medium backdrop-blur-xs">
+                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-slate-900/75 text-white text-[10px] font-medium backdrop-blur-sm">
                     {slot.recommended} • Tarik &amp; lepas file di sini
                   </span>
                 </div>

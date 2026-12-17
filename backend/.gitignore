@@ -1,5 +1,13 @@
-node_modules
 # Keep environment variables out of version control
 .env
 
-/generated/prisma
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Local database files
+*.sqlite
+*.db
+instance/

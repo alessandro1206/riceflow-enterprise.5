@@ -206,6 +206,8 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
               src={images.logoCrest}
               alt="Logo PP Bumi Mas Beras Busur"
               onError={(e) => {
+                if (e.currentTarget.dataset.fallbackApplied) return;
+                e.currentTarget.dataset.fallbackApplied = '1';
                 e.currentTarget.src = DEFAULT_BRAND_IMAGES.logoCrest;
               }}
               className="w-10 h-10 rounded-md object-contain bg-brand-900 p-0.5 shrink-0 shadow-sm"
@@ -402,6 +404,8 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                     src={images.siBusurMascot}
                     alt="Maskot Si Busur"
                     onError={(e) => {
+                      if (e.currentTarget.dataset.fallbackApplied) return;
+                      e.currentTarget.dataset.fallbackApplied = '1';
                       e.currentTarget.src = DEFAULT_BRAND_IMAGES.siBusurMascot;
                     }}
                     className="w-12 h-12 rounded object-contain"
@@ -424,6 +428,8 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                 src={images.heroIjenHarvest}
                 alt="Panen Padi Lereng Gunung Ijen Banyuwangi"
                 onError={(e) => {
+                  if (e.currentTarget.dataset.fallbackApplied) return;
+                  e.currentTarget.dataset.fallbackApplied = '1';
                   e.currentTarget.src = DEFAULT_BRAND_IMAGES.heroIjenHarvest;
                 }}
                 className="w-full h-36 sm:h-40 object-cover"
@@ -502,6 +508,8 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                   src={images.packPremium}
                   alt="Kemasan Lini Ritel dan Super Premium Beras Busur"
                   onError={(e) => {
+                    if (e.currentTarget.dataset.fallbackApplied) return;
+                    e.currentTarget.dataset.fallbackApplied = '1';
                     e.currentTarget.src = DEFAULT_BRAND_IMAGES.packPremium;
                   }}
                   className="w-full h-48 sm:h-52 object-cover"
@@ -517,6 +525,8 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                   src={images.packHoreca}
                   alt="Kemasan Lini Katering dan HORECA Beras Busur"
                   onError={(e) => {
+                    if (e.currentTarget.dataset.fallbackApplied) return;
+                    e.currentTarget.dataset.fallbackApplied = '1';
                     e.currentTarget.src = DEFAULT_BRAND_IMAGES.packHoreca;
                   }}
                   className="w-full h-48 sm:h-52 object-cover"
@@ -656,6 +666,8 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                 src={images.horecaKilang}
                 alt="Sajian Nasi Pulen Beras Busur untuk Dapur HORECA Banyuwangi"
                 onError={(e) => {
+                  if (e.currentTarget.dataset.fallbackApplied) return;
+                  e.currentTarget.dataset.fallbackApplied = '1';
                   e.currentTarget.src = DEFAULT_BRAND_IMAGES.horecaKilang;
                 }}
                 className="w-full h-56 sm:h-64 object-cover"
@@ -668,6 +680,8 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                     src={images.siBusurMascot}
                     alt="Si Busur Jaminan Mutu"
                     onError={(e) => {
+                      if (e.currentTarget.dataset.fallbackApplied) return;
+                      e.currentTarget.dataset.fallbackApplied = '1';
                       e.currentTarget.src = DEFAULT_BRAND_IMAGES.siBusurMascot;
                     }}
                     className="w-12 h-12 rounded object-contain"
@@ -833,40 +847,6 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
               <Lucide.Utensils className="w-3.5 h-3.5" />
               Rekomendasi Chef &amp; Katering
             </span>
-          </div>
-
-          {/* Packaging Visual Showcase */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="rounded-lg border border-neutral-border bg-neutral-50 p-4 space-y-3 shadow-sm">
-              <div className="overflow-hidden rounded-md border border-neutral-border bg-white">
-                <img
-                  src={images.packPremium}
-                  alt="Kemasan Lini Ritel dan Super Premium Beras Busur"
-                  onError={(e) => {
-                    e.currentTarget.src = DEFAULT_BRAND_IMAGES.packPremium;
-                  }}
-                  className="w-full h-48 sm:h-52 object-cover"
-                />
-              </div>
-              <p className="text-caption-bold text-brand-800">
-                Lini Ritel &amp; Super Premium • Cap Putri Thailand &amp; Pulau Pandan (5–25 kg)
-              </p>
-            </div>
-            <div className="rounded-lg border border-neutral-border bg-neutral-50 p-4 space-y-3 shadow-sm">
-              <div className="overflow-hidden rounded-md border border-neutral-border bg-white">
-                <img
-                  src={images.packHoreca}
-                  alt="Kemasan Lini Katering dan HORECA Beras Busur"
-                  onError={(e) => {
-                    e.currentTarget.src = DEFAULT_BRAND_IMAGES.packHoreca;
-                  }}
-                  className="w-full h-48 sm:h-52 object-cover"
-                />
-              </div>
-              <p className="text-caption-bold text-brand-800">
-                Lini Katering &amp; HORECA • Sri Arum &amp; Cap Betet Super Kepala (10–25 kg)
-              </p>
-            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">

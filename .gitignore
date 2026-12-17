@@ -11,6 +11,8 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+.venv/
+venv/
 WEIGHBRIDGE_FOR_USB/dist
 WEIGHBRIDGE_FOR_USB/ffmpeg_temp
 

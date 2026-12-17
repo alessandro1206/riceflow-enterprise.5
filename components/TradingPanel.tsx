@@ -3,73 +3,111 @@ import * as Lucide from 'lucide-react';
 import TradingCalendar from './TradingCalendar';
 import { API_BASE, getAuthHeaders } from '../config';
 
+const generateNoSj = () =>
+  `SJ-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+
 export default function TradingPanel({ state, setState }: { state: any; setState: any }) {
   const [syncToCoreTax, setSyncToCoreTax] = useState(true);
-  const [syncBanner, setSyncBanner] = useState('');
+  const [syncBanner, setSyncBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({
-    noSj: `SJ-${Date.now().toString().slice(-6)}`,
+    noSj: generateNoSj(),
     customer: '',
     address: '',
     expedition: '',
     handler: '',
     driver: '',
     platNo: '',
+    pricePerKg: 0,
     items: [{ id: 1, name: 'Beras Premium', qty: 0, unit: 'Sak', weight: 25 }],
   });
 
-  const handleSaveAndPrint = async () => {
-    if (formData.customer.trim()) {
-      setState((prev: any) => ({
-        ...prev,
-        salesBook: [
-          ...(prev.salesBook || []),
-          {
-            id: formData.noSj,
-            customerName: formData.customer,
-            address: formData.address,
-            expedition: formData.expedition,
-            driver: formData.driver,
-            platNo: formData.platNo,
-            items: formData.items,
-            date: new Date().toISOString().split('T')[0],
-          },
-        ],
-      }));
+  const computeItemKg = (it: { qty: number; unit: string; weight: number }) => {
+    const q = Number(it.qty) || 0;
+    if (q <= 0) return 0;
+    if (it.unit === 'Ton') return q * 1000;
+    if (it.unit === 'Kg') return q;
+    return q * (Number(it.weight) || 25);
+  };
 
-      // Non-blocking sync to CoreTax Finance sales table when enabled and authenticated
-      const token = localStorage.getItem('jwt_token');
-      const totalSak = formData.items.reduce((a, it) => a + (Number(it.qty) || 0), 0);
-      const totalKg = formData.items.reduce(
-        (a, it) => a + (Number(it.qty) || 0) * (Number(it.weight) || 25),
-        0
-      );
-      if (syncToCoreTax && token && totalSak > 0) {
-        try {
-          const primaryItem = formData.items[0];
-          const res = await fetch(`${API_BASE}/api/finance/sales`, {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: JSON.stringify({
-              customer_name: formData.customer.trim(),
-              brand_name: primaryItem?.name || 'Beras Busur',
-              qty_zak: totalSak,
-              kg_per_zak: Number(primaryItem?.weight) || 25,
-              total_kg: totalKg,
-              price_per_kg: 0,
-              total_amount: 0,
-              payment_status: 'Piutang',
-              check_number: formData.noSj,
-            }),
-          });
-          if (res.ok) {
-            setSyncBanner(`Surat Jalan ${formData.noSj} tersinkron ke CoreTax Finance.`);
+  const handleSaveAndPrint = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const currentNoSj = formData.noSj;
+      if (formData.customer.trim()) {
+        setState((prev: any) => ({
+          ...prev,
+          salesBook: [
+            ...(prev.salesBook || []),
+            {
+              id: currentNoSj,
+              customerName: formData.customer.trim(),
+              address: formData.address,
+              expedition: formData.expedition,
+              handler: formData.handler,
+              driver: formData.driver,
+              platNo: formData.platNo,
+              items: formData.items.map((it) => ({ ...it })),
+              date: new Date().toISOString().split('T')[0],
+            },
+          ],
+        }));
+
+        // Non-blocking sync to CoreTax Finance sales table when enabled and authenticated
+        const token = localStorage.getItem('jwt_token');
+        const totalKg = formData.items.reduce((a, it) => a + computeItemKg(it), 0);
+        const primaryItem = formData.items[0];
+        const kgPerZak = Number(primaryItem?.weight) || 25;
+        const totalSak = totalKg > 0 ? Math.max(1, Math.floor(totalKg / kgPerZak) || 1) : 0;
+        const unitPrice = Math.max(0, Number(formData.pricePerKg) || 0);
+        const totalAmount = Math.round(totalKg * unitPrice);
+
+        if (syncToCoreTax && token && totalKg > 0) {
+          try {
+            const res = await fetch(`${API_BASE}/api/finance/sales`, {
+              method: 'POST',
+              headers: getAuthHeaders(),
+              body: JSON.stringify({
+                customer_name: formData.customer.trim(),
+                brand_name: primaryItem?.name || 'Beras Busur',
+                qty_zak: totalSak,
+                kg_per_zak: kgPerZak,
+                total_kg: totalKg,
+                price_per_kg: unitPrice,
+                total_amount: totalAmount,
+                payment_status: 'Piutang',
+                check_number: currentNoSj,
+              }),
+            });
+            if (res.ok) {
+              setSyncBanner({
+                type: 'success',
+                text: `Surat Jalan ${currentNoSj} (${totalKg.toLocaleString('id-ID')} kg) tersinkron ke CoreTax Finance${
+                  unitPrice === 0 ? ' (Draft Rp 0 — lengkapi harga di CoreTax)' : ''
+                }.`,
+              });
+            } else {
+              const err = await res.json().catch(() => ({}));
+              setSyncBanner({
+                type: 'error',
+                text: err.error || err.msg || `Sinkronisasi CoreTax gagal (HTTP ${res.status}).`,
+              });
+            }
+          } catch {
+            // Keep print & local state sync working cleanly even if backend is offline
           }
-        } catch {
-          // Keep print & local state sync working cleanly even if backend is offline
         }
       }
+      window.print();
+      if (formData.customer.trim()) {
+        setFormData((prev) => ({ ...prev, noSj: generateNoSj() }));
+      }
+    } finally {
+      setSaving(false);
     }
-    window.print();
   };
 
   return (
@@ -105,14 +143,24 @@ export default function TradingPanel({ state, setState }: { state: any; setState
       </header>
 
       {syncBanner && (
-        <div className="print:hidden rounded-lg border border-success-200 bg-success-50 dark:bg-success-900/30 dark:border-success-800 px-4 py-2.5 text-caption-bold text-success-700 dark:text-success-300 flex items-center justify-between gap-2">
+        <div
+          className={`print:hidden rounded-lg border px-4 py-2.5 text-caption-bold flex items-center justify-between gap-2 ${
+            syncBanner.type === 'error'
+              ? 'border-error-200 bg-error-50 dark:bg-error-900/30 dark:border-error-800 text-error-700 dark:text-error-300'
+              : 'border-success-200 bg-success-50 dark:bg-success-900/30 dark:border-success-800 text-success-700 dark:text-success-300'
+          }`}
+        >
           <span className="flex items-center gap-2">
-            <Lucide.CheckCircle2 className="w-4 h-4 shrink-0" />
-            {syncBanner}
+            {syncBanner.type === 'error' ? (
+              <Lucide.AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <Lucide.CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            {syncBanner.text}
           </span>
           <button
             type="button"
-            onClick={() => setSyncBanner('')}
+            onClick={() => setSyncBanner(null)}
             className="p-0.5 hover:bg-black/5 rounded"
           >
             <Lucide.X className="w-3.5 h-3.5" />
@@ -221,8 +269,23 @@ export default function TradingPanel({ state, setState }: { state: any; setState
               <input
                 value={formData.platNo}
                 onChange={(e) => setFormData({ ...formData, platNo: e.target.value })}
-                placeholder="B 1234 CD"
+                placeholder="P 8412 UQ"
                 className="w-full h-11 px-3.5 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-bold uppercase text-slate-900 dark:text-white"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="text-caption-bold text-slate-700 dark:text-slate-300 block mb-1.5">
+                Harga / kg untuk Sinkron CoreTax (Opsional — 0 = Draft Piutang)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={formData.pricePerKg || ''}
+                onChange={(e) =>
+                  setFormData({ ...formData, pricePerKg: Math.max(0, Number(e.target.value) || 0) })
+                }
+                placeholder="Contoh: 14500 (kosongkan untuk draft Rp 0)"
+                className="w-full h-11 px-3.5 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-semibold text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -255,9 +318,11 @@ export default function TradingPanel({ state, setState }: { state: any; setState
                   <input
                     value={item.name}
                     onChange={(e) => {
-                      const newItems = [...formData.items];
-                      newItems[index].name = e.target.value;
-                      setFormData({ ...formData, items: newItems });
+                      const val = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        items: prev.items.map((it, idx) => (idx === index ? { ...it, name: val } : it)),
+                      }));
                     }}
                     className="w-full h-11 px-3 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-slate-900 dark:text-white"
                   />
@@ -268,9 +333,11 @@ export default function TradingPanel({ state, setState }: { state: any; setState
                     placeholder="Qty"
                     value={item.qty || ''}
                     onChange={(e) => {
-                      const newItems = [...formData.items];
-                      newItems[index].qty = Number(e.target.value);
-                      setFormData({ ...formData, items: newItems });
+                      const val = Number(e.target.value);
+                      setFormData((prev) => ({
+                        ...prev,
+                        items: prev.items.map((it, idx) => (idx === index ? { ...it, qty: val } : it)),
+                      }));
                     }}
                     className="w-full h-11 px-2.5 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold tabular-nums text-center text-slate-900 dark:text-white"
                   />
@@ -279,9 +346,11 @@ export default function TradingPanel({ state, setState }: { state: any; setState
                   <select
                     value={item.unit}
                     onChange={(e) => {
-                      const newItems = [...formData.items];
-                      newItems[index].unit = e.target.value;
-                      setFormData({ ...formData, items: newItems });
+                      const val = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        items: prev.items.map((it, idx) => (idx === index ? { ...it, unit: val } : it)),
+                      }));
                     }}
                     className="w-full h-11 px-2.5 bg-neutral-50 dark:bg-slate-800 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-slate-900 dark:text-white"
                   >
@@ -325,7 +394,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
                   Pabrik Penggilingan Padi &amp; Perdagangan Beras
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  Jl. Raya Pantura KM 12, Jawa Tengah | Telp: (021) 555-0123
+                  Komis RT 01/RW 03, Desa Wonosobo, Kec. Srono, Banyuwangi | Telp: (0333) 631858
                 </p>
               </div>
             </div>

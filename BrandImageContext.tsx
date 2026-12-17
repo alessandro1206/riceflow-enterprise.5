@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { API_BASE } from './config';
 
 export interface BrandImageAssets {
@@ -78,8 +78,15 @@ export function isValidImageSource(src: string): boolean {
   if (typeof src !== 'string') return false;
   const trimmed = src.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
-  if (/^https?:\/\//i.test(trimmed)) return true;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//') && !/\s/.test(trimmed);
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+    } catch {
+      return false;
+    }
+  }
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(trimmed)) {
     return true;
   }
@@ -90,8 +97,8 @@ export async function compressImageFile(
   file: File,
   preserveTransparency: boolean
 ): Promise<string> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('File yang dipilih bukan gambar yang valid.');
+  if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
+    throw new Error('File yang dipilih bukan gambar raster yang valid (PNG/JPG/WebP/GIF).');
   }
   if (file.size > 5 * 1024 * 1024) {
     throw new Error('Ukuran file gambar terlalu besar (maksimal 5 MB).');
@@ -120,6 +127,10 @@ export async function compressImageFile(
   const maxDimension = preserveTransparency ? 512 : 1280;
   let targetWidth = img.naturalWidth || img.width;
   let targetHeight = img.naturalHeight || img.height;
+
+  if (!targetWidth || !targetHeight || targetWidth <= 0 || targetHeight <= 0) {
+    throw new Error('Dimensi gambar tidak valid (0x0). Gunakan file PNG/JPG/WebP yang valid.');
+  }
 
   if (targetWidth > maxDimension || targetHeight > maxDimension) {
     if (targetWidth >= targetHeight) {
@@ -214,8 +225,13 @@ export const BrandImageProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [storageError, setStorageError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<BrandSyncStatus>('idle');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const imagesRef = useRef<BrandImageAssets>(images);
 
-  // Non-blocking sync from backend if server has saved brand images
+  useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
+
+  // Non-blocking sync from backend if server has saved brand images (preserving unsynced local custom overrides)
   useEffect(() => {
     let cancelled = false;
     fetch(`${API_BASE}/api/brand-images`)
@@ -224,7 +240,15 @@ export const BrandImageProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (cancelled || !data || typeof data !== 'object') return;
         const validServer = sanitizeImagePartial(data);
         if (Object.keys(validServer).length > 0) {
-          setImages((prev) => ({ ...prev, ...validServer }));
+          setImages((prev) => {
+            const merged = { ...prev };
+            (Object.keys(validServer) as Array<keyof BrandImageAssets>).forEach((key) => {
+              if (prev[key] === DEFAULT_BRAND_IMAGES[key] && validServer[key]) {
+                merged[key] = validServer[key]!;
+              }
+            });
+            return merged;
+          });
         }
       })
       .catch(() => {
@@ -257,6 +281,7 @@ export const BrandImageProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       link.rel = 'icon';
       document.head.appendChild(link);
     }
+    link.removeAttribute('type');
     link.href = isValidImageSource(images.logoCrest)
       ? images.logoCrest
       : DEFAULT_BRAND_IMAGES.logoCrest;
@@ -268,7 +293,18 @@ export const BrandImageProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!isValidImageSource(cleaned)) {
         return false;
       }
-      setImages((prev) => ({ ...prev, [key]: cleaned }));
+      const next = { ...imagesRef.current, [key]: cleaned };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch (e) {
+        console.error('Failed to save images to localStorage:', e);
+        setStorageError(
+          'Kapasitas penyimpanan browser (localStorage) penuh. Gunakan gambar lebih kecil, URL eksternal, atau reset beberapa slot.'
+        );
+        return false;
+      }
+      imagesRef.current = next;
+      setImages(next);
       setStorageError(null);
       return true;
     },

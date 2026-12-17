@@ -1,4 +1,5 @@
 import datetime
+from sqlalchemy.dialects import mysql
 from extensions import db
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -28,12 +29,16 @@ class AILog(db.Model):
 # ==========================================
 class SystemState(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    state_json = db.Column(db.Text, nullable=False)
+    state_json = db.Column(db.Text().with_variant(mysql.LONGTEXT(), 'mysql'), nullable=False)
 
 
 class BrandSettings(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    images_json = db.Column(db.Text, nullable=False, default='{}')
+    images_json = db.Column(
+        db.Text().with_variant(mysql.LONGTEXT(), 'mysql'),
+        nullable=False,
+        default='{}',
+    )
     updated_at = db.Column(
         db.DateTime,
         default=datetime.datetime.utcnow,

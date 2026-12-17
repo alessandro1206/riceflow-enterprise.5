@@ -134,17 +134,19 @@ export default function Dashboard({
 
   // Build Cash Flow chart data by timeframe (real finance rows when present, or clean baseline series)
   const cashFlowSeries = useMemo(() => {
-    const bucketCount = timeframe === 'week' ? 7 : timeframe === 'month' ? 6 : 4;
     const now = new Date();
     const labels: { key: string; label: string; inflow: number; outflow: number }[] = [];
 
     if (timeframe === 'week') {
       const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-      for (let i = bucketCount - 1; i >= 0; i--) {
+      for (let i = 6; i >= 0; i--) {
         const d = new Date(now);
         d.setDate(now.getDate() - i);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+          d.getDate()
+        ).padStart(2, '0')}`;
         labels.push({
-          key: d.toISOString().slice(0, 10),
+          key,
           label: dayNames[d.getDay()],
           inflow: 0,
           outflow: 0,
@@ -165,6 +167,38 @@ export default function Dashboard({
         const slot = labels.find((l) => l.key === k);
         if (slot) slot.outflow += Number(e.amount) || 0;
       });
+    } else if (timeframe === 'quarter') {
+      const currentQ = Math.floor(now.getMonth() / 3);
+      for (let i = 3; i >= 0; i--) {
+        const totalQ = now.getFullYear() * 4 + currentQ - i;
+        const year = Math.floor(totalQ / 4);
+        const qNum = (totalQ % 4) + 1;
+        const key = `${year}-Q${qNum}`;
+        labels.push({
+          key,
+          label: `Q${qNum} '${String(year).slice(-2)}`,
+          inflow: 0,
+          outflow: 0,
+        });
+      }
+      const toQuarterKey = (rawDate: any) => {
+        if (!rawDate) return '';
+        const d = new Date(rawDate);
+        if (Number.isNaN(d.getTime())) return '';
+        return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
+      };
+      financeSales.forEach((s) => {
+        const slot = labels.find((l) => l.key === toQuarterKey(s.date));
+        if (slot) slot.inflow += Number(s.total_amount) || 0;
+      });
+      financePurchases.forEach((p) => {
+        const slot = labels.find((l) => l.key === toQuarterKey(p.date));
+        if (slot) slot.outflow += Number(p.total_amount) || 0;
+      });
+      financeExpenses.forEach((e) => {
+        const slot = labels.find((l) => l.key === toQuarterKey(e.date));
+        if (slot) slot.outflow += Number(e.amount) || 0;
+      });
     } else {
       const monthNames = [
         'Jan',
@@ -180,7 +214,7 @@ export default function Dashboard({
         'Nov',
         'Des',
       ];
-      for (let i = bucketCount - 1; i >= 0; i--) {
+      for (let i = 5; i >= 0; i--) {
         const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
         const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
         labels.push({
@@ -398,7 +432,7 @@ export default function Dashboard({
         </div>
 
         {/* 2. Penjualan & Sparkline Card */}
-        <div className="lg:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-800 p-5 shadow-sm flex flex-col justify-between gap-3">
+        <div className="lg:col-span-4 min-w-0 rounded-2xl bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-800 p-5 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-caption font-semibold text-subtext-color dark:text-slate-400">
@@ -415,24 +449,30 @@ export default function Dashboard({
           </div>
 
           <div className="h-16 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={cashFlowSeries} margin={{ top: 4, right: 2, left: 2, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="rfSparkFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#059669" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#059669" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <Area
-                  type="monotone"
-                  dataKey="inflow"
-                  stroke="#059669"
-                  strokeWidth={2}
-                  fill="url(#rfSparkFill)"
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            {totalSalesAmount > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={cashFlowSeries} margin={{ top: 4, right: 2, left: 2, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="rfSparkFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <Area
+                    type="monotone"
+                    dataKey="inflow"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                    fill="url(#rfSparkFill)"
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full rounded-lg border border-dashed border-neutral-200 dark:border-slate-800 bg-neutral-50/70 dark:bg-slate-800/40 flex items-center justify-center px-3 text-center text-[11px] text-subtext-color dark:text-slate-400">
+                Grafik tren otomatis aktif setelah penjualan CoreTax dicatat
+              </div>
+            )}
           </div>
         </div>
 
@@ -483,7 +523,7 @@ export default function Dashboard({
       {/* Middle Split: Cash Flow Dual-Line Chart (7) + Upcoming Bills & Circular Ring (5) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Cash Flow Chart */}
-        <section className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-neutral-border dark:border-slate-800 p-6 shadow-sm space-y-4">
+        <section className="lg:col-span-7 min-w-0 bg-white dark:bg-slate-900 rounded-2xl border border-neutral-border dark:border-slate-800 p-6 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white">
@@ -497,7 +537,7 @@ export default function Dashboard({
             </div>
             <div className="flex items-center gap-4 text-caption font-semibold">
               <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                <span className="w-2.5 h-2.5 rounded-full bg-brand-700" />
+                <span className="w-2.5 h-2.5 rounded-full bg-brand-500" />
                 Uang Masuk
               </span>
               <span className="inline-flex items-center gap-1.5 text-subtext-color dark:text-slate-400">
@@ -512,22 +552,34 @@ export default function Dashboard({
               <AreaChart data={cashFlowSeries} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                 <defs>
                   <linearGradient id="rfInflowGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#065f46" stopOpacity={0.18} />
-                    <stop offset="95%" stopColor="#065f46" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="rgba(148, 163, 184, 0.25)"
+                  vertical={false}
+                />
                 <XAxis
                   dataKey="label"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
+                  tick={{ fontSize: 11, fill: '#94a3b8' }}
                 />
                 <YAxis
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                  tickFormatter={(v) => `${Math.round(Number(v) / 1_000_000)}jt`}
+                  tick={{ fontSize: 11, fill: '#94a3b8' }}
+                  tickFormatter={(v) => {
+                    const n = Number(v) || 0;
+                    if (Math.abs(n) >= 1_000_000) {
+                      const jt = n / 1_000_000;
+                      return `${Number.isInteger(jt) ? jt : jt.toFixed(1)}jt`;
+                    }
+                    if (Math.abs(n) >= 1_000) return `${Math.round(n / 1_000)}rb`;
+                    return `${n}`;
+                  }}
                 />
                 <Tooltip
                   formatter={(value: any, name: any) => [
@@ -536,7 +588,7 @@ export default function Dashboard({
                   ]}
                   contentStyle={{
                     backgroundColor: '#0f172a',
-                    border: 'none',
+                    border: '1px solid #334155',
                     borderRadius: '10px',
                     color: '#ffffff',
                     fontSize: '12px',
@@ -545,7 +597,7 @@ export default function Dashboard({
                 <Area
                   type="monotone"
                   dataKey="inflow"
-                  stroke="#065f46"
+                  stroke="#10b981"
                   strokeWidth={2.5}
                   fill="url(#rfInflowGrad)"
                 />

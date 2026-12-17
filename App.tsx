@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { API_BASE, INITIAL_STATE, UserRole } from './config';
 import Layout from './components/Layout';
 import Dashboard from './components/Dashboard';
@@ -13,6 +13,35 @@ import MediaSettingsPanel from './components/MediaSettingsPanel';
 import UserManagementPanel from './components/UserManagementPanel';
 import LandingPage from './components/LandingPage';
 import LoginScreen from './components/LoginScreen';
+
+const TAB_ROLES: Record<string, UserRole[]> = {
+  dashboard: ['admin', 'manager', 'operator', 'kasir'],
+  production: ['admin', 'manager', 'operator'],
+  trading: ['admin', 'manager', 'kasir'],
+  accounting: ['admin', 'manager'],
+  core_finance: ['admin', 'manager', 'kasir'],
+  'ask-riceflow': ['admin', 'manager', 'operator', 'kasir'],
+  reports: ['admin', 'manager'],
+  payments: ['admin', 'manager', 'kasir'],
+  media_settings: ['admin', 'manager'],
+  users: ['admin'],
+};
+
+function safeSetItem(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore QuotaExceededError or private-mode storage restrictions
+  }
+}
+
+function safeRemoveItem(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
 
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('jwt_token'));
@@ -37,14 +66,22 @@ export default function App() {
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
   const syncTimeoutRef = useRef<number | null>(null);
 
-  const handleLogout = () => {
-    localStorage.removeItem('jwt_token');
-    localStorage.removeItem('rf_role');
-    localStorage.removeItem('rf_username');
+  const handleLogout = useCallback(() => {
+    if (syncTimeoutRef.current) {
+      window.clearTimeout(syncTimeoutRef.current);
+      syncTimeoutRef.current = null;
+    }
+    safeRemoveItem('jwt_token');
+    safeRemoveItem('rf_role');
+    safeRemoveItem('rf_username');
+    safeRemoveItem('riceflow_v10');
     setToken(null);
     setHasLoadedCloud(false);
+    setPendingPaymentsCount(0);
+    setState(INITIAL_STATE);
+    setActiveTab('dashboard');
     setView('landing');
-  };
+  }, []);
 
   // Fetch authoritative user identity & cloud state when authenticated
   useEffect(() => {
@@ -52,55 +89,68 @@ export default function App() {
     let cancelled = false;
     const headers = { Authorization: `Bearer ${token}` };
 
-    Promise.all([
-      fetch(`${API_BASE}/api/auth/me`, { headers }).then(async (res) => {
-        if (res.status === 401) throw new Error('Unauthorized');
-        return res.ok ? res.json() : null;
-      }),
-      fetch(`${API_BASE}/api/state`, { headers }).then(async (res) => {
-        if (res.status === 401) throw new Error('Unauthorized');
-        return res.ok ? res.json() : null;
-      }),
-      fetch(`${API_BASE}/api/finance/payments/pending`, { headers })
-        .then((res) => (res.ok ? res.json() : []))
-        .catch(() => []),
-    ])
-      .then(([me, cloudState, pending]) => {
+    (async () => {
+      try {
+        const [meRes, stateRes] = await Promise.all([
+          fetch(`${API_BASE}/api/auth/me`, { headers }),
+          fetch(`${API_BASE}/api/state`, { headers }),
+        ]);
+
         if (cancelled) return;
-        if (Array.isArray(pending)) {
-          setPendingPaymentsCount(pending.length);
+        if (meRes.status === 401 || stateRes.status === 401) {
+          handleLogout();
+          return;
         }
+
+        const me = meRes.ok ? await meRes.json().catch(() => null) : null;
+        let resolvedRole: UserRole = (localStorage.getItem('rf_role') as UserRole) || 'operator';
         if (me?.role) {
-          const normalized = String(me.role).toLowerCase() as UserRole;
-          setUserRole(normalized);
-          localStorage.setItem('rf_role', normalized);
+          resolvedRole = String(me.role).toLowerCase() as UserRole;
+          setUserRole(resolvedRole);
+          safeSetItem('rf_role', resolvedRole);
         }
         if (me?.username) {
           setUsername(me.username);
-          localStorage.setItem('rf_username', me.username);
+          safeSetItem('rf_username', me.username);
         }
-        if (cloudState && typeof cloudState === 'object') {
-          setState(cloudState);
+
+        // Only unlock cloud POST sync when GET /api/state genuinely succeeded
+        if (stateRes.ok) {
+          const cloudState = await stateRes.json().catch(() => null);
+          if (!cancelled && cloudState && typeof cloudState === 'object') {
+            setState(cloudState);
+          }
+          if (!cancelled) {
+            setHasLoadedCloud(true);
+          }
         }
-        setHasLoadedCloud(true);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (err?.message === 'Unauthorized') {
-          handleLogout();
-        } else {
-          setHasLoadedCloud(true);
+
+        // Skip pending payments query for operator role (restricted to admin/manager/kasir)
+        if (!cancelled && resolvedRole !== 'operator') {
+          fetch(`${API_BASE}/api/finance/payments/pending`, { headers })
+            .then((res) => (res.ok ? res.json() : []))
+            .then((pending) => {
+              if (!cancelled && Array.isArray(pending)) {
+                setPendingPaymentsCount(pending.length);
+              }
+            })
+            .catch(() => {});
+        } else if (!cancelled) {
+          setPendingPaymentsCount(0);
         }
-      });
+      } catch {
+        // Transient network error: keep hasLoadedCloud=false so stale local state cannot overwrite cloud
+      }
+    })();
 
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, handleLogout]);
 
   // Persist local cache & debounce cloud sync
   useEffect(() => {
-    localStorage.setItem('riceflow_v10', JSON.stringify(state));
+    safeSetItem('riceflow_v10', JSON.stringify(state));
     if (!token || !hasLoadedCloud) return;
 
     if (syncTimeoutRef.current) {
@@ -114,7 +164,13 @@ export default function App() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(state),
-      }).catch((err) => console.error('Failed to sync state:', err));
+      })
+        .then((res) => {
+          if (res.status === 401) {
+            handleLogout();
+          }
+        })
+        .catch((err) => console.error('Failed to sync state:', err));
     }, 500);
 
     return () => {
@@ -122,14 +178,19 @@ export default function App() {
         window.clearTimeout(syncTimeoutRef.current);
       }
     };
-  }, [state, token, hasLoadedCloud]);
+  }, [state, token, hasLoadedCloud, handleLogout]);
 
   useEffect(() => {
-    localStorage.setItem('rf_dark', String(darkMode));
+    safeSetItem('rf_dark', String(darkMode));
     document.documentElement.classList.toggle('dark', view === 'app' && darkMode);
   }, [darkMode, view]);
 
   const handleLoginSuccess = (t: string, role: UserRole, user: string) => {
+    safeRemoveItem('riceflow_v10');
+    setHasLoadedCloud(false);
+    setPendingPaymentsCount(0);
+    setState(INITIAL_STATE);
+    setActiveTab('dashboard');
     setToken(t);
     setUserRole(role);
     setUsername(user);
@@ -140,14 +201,17 @@ export default function App() {
   if (view === 'login')
     return <LoginScreen onLogin={handleLoginSuccess} onBack={() => setView('landing')} />;
 
+  const canAccessTab = (tabId: string) => (TAB_ROLES[tabId] || []).includes(userRole);
+  const effectiveTab = canAccessTab(activeTab) ? activeTab : 'dashboard';
+
   const totalGabahKg = Array.isArray(state?.piles)
     ? state.piles.reduce((acc: number, p: any) => acc + (Number(p?.currentWeight) || 0), 0)
     : 0;
 
   return (
     <Layout
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
+      activeTab={effectiveTab}
+      setActiveTab={(tab) => setActiveTab(canAccessTab(tab) ? tab : 'dashboard')}
       darkMode={darkMode}
       setDarkMode={setDarkMode}
       userRole={userRole}
@@ -157,25 +221,29 @@ export default function App() {
       maxCapacityKg={100000}
       pendingPaymentsCount={pendingPaymentsCount}
     >
-      {activeTab === 'dashboard' && (
+      {effectiveTab === 'dashboard' && (
         <Dashboard
           state={state}
-          onNavigate={setActiveTab}
+          onNavigate={(tab) => setActiveTab(canAccessTab(tab) ? tab : 'dashboard')}
           userRole={userRole}
           username={username}
         />
       )}
-      {activeTab === 'production' && <ProductionPanel state={state} setState={setState} />}
-      {activeTab === 'trading' && <TradingPanel state={state} setState={setState} />}
-      {activeTab === 'accounting' && <AccountingPanel />}
-      {activeTab === 'core_finance' && <CoreFinancePanel />}
-      {activeTab === 'ask-riceflow' && <AskRiceFlowPanel />}
-      {activeTab === 'reports' && <ReportPanel />}
-      {activeTab === 'payments' && <PaymentsPanel />}
-      {activeTab === 'media_settings' && (
+      {effectiveTab === 'production' && canAccessTab('production') && (
+        <ProductionPanel state={state} setState={setState} />
+      )}
+      {effectiveTab === 'trading' && canAccessTab('trading') && (
+        <TradingPanel state={state} setState={setState} />
+      )}
+      {effectiveTab === 'accounting' && canAccessTab('accounting') && <AccountingPanel />}
+      {effectiveTab === 'core_finance' && canAccessTab('core_finance') && <CoreFinancePanel />}
+      {effectiveTab === 'ask-riceflow' && canAccessTab('ask-riceflow') && <AskRiceFlowPanel />}
+      {effectiveTab === 'reports' && canAccessTab('reports') && <ReportPanel />}
+      {effectiveTab === 'payments' && canAccessTab('payments') && <PaymentsPanel />}
+      {effectiveTab === 'media_settings' && canAccessTab('media_settings') && (
         <MediaSettingsPanel mode="page" isAuthenticated={Boolean(token)} />
       )}
-      {activeTab === 'users' && userRole === 'admin' && <UserManagementPanel />}
+      {effectiveTab === 'users' && canAccessTab('users') && <UserManagementPanel />}
     </Layout>
   );
 }

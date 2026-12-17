@@ -1,18 +1,165 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: http://127.0.0.1:9876; connect-src 'self' http://127.0.0.1:9876; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>RiceFlow Enterprise | Professional Weighbridge & Management</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="./assets/index-CO2qqpOP.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/vendor-DPSdbU1z.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-B03bmOfx.css">
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>PP Bumi Mas | Weighbridge Desktop System</title>
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <header class="topbar">
+      <div class="brand">
+        <img src="./weighbridge_icon.png" alt="PP Bumi Mas Weighbridge" class="brand-logo" />
+        <div>
+          <h1>PP Bumi Mas — Weighbridge</h1>
+          <p class="subtitle">CAS 200i RS-232 • Dahua IP Camera • Gemini ALPR Cloud Sync</p>
+        </div>
+      </div>
+      <div class="status-pills">
+        <span id="electron-badge" class="pill pill-muted">Mode Browser</span>
+        <span id="scale-conn-badge" class="pill pill-warn">Timbangan: Menunggu</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- Left Column: Scale + Weighing Form -->
+      <section class="card scale-card">
+        <div class="card-header">
+          <h2>Timbangan RS-232 (CAS 200i)</h2>
+          <button id="btn-retry-scale" type="button" class="btn btn-outline">Hubungkan Ulang</button>
+        </div>
+
+        <div class="weight-display">
+          <div class="weight-value-row">
+            <span id="scale-weight" class="weight-value">0</span>
+            <span id="scale-unit" class="weight-unit">KG</span>
+          </div>
+          <div class="weight-meta">
+            <span id="scale-stability" class="pill pill-muted">Belum Terbaca</span>
+            <span id="scale-port-info" class="meta-text">Port: Menunggu inisialisasi...</span>
+          </div>
+        </div>
+
+        <div class="weight-inputs">
+          <div class="field-group">
+            <label for="input-gross">Bruto / Gross (KG)</label>
+            <div class="input-with-btn">
+              <input id="input-gross" type="number" min="0" step="0.1" placeholder="0" />
+              <button id="btn-use-gross" type="button" class="btn btn-gold-soft">Ambil</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="input-tare">Tarra / Tare (KG)</label>
+            <div class="input-with-btn">
+              <input id="input-tare" type="number" min="0" step="0.1" placeholder="0" />
+              <button id="btn-use-tare" type="button" class="btn btn-gold-soft">Ambil</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="input-net">Netto / Net (KG)</label>
+            <input id="input-net" type="number" min="0" step="0.1" placeholder="Otomatis / Timbangan" />
+          </div>
+        </div>
+
+        <div class="alpr-result-box">
+          <div class="alpr-row">
+            <div>
+              <span class="label-sm">Nomor Plat Terdeteksi (ALPR)</span>
+              <div id="alpr-plate" class="plate-readout">—</div>
+            </div>
+            <div class="alpr-actions">
+              <button id="btn-run-ai" type="button" class="btn btn-gold" disabled>
+                Scan Plat &amp; Kirim Cloud
+              </button>
+            </div>
+          </div>
+          <div id="alpr-status" class="status-line">
+            Ambil snapshot kamera terlebih dahulu untuk menjalankan Gemini ALPR.
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Camera Live Feed & Snapshot -->
+      <section class="card camera-card">
+        <div class="card-header">
+          <h2>Kamera Jembatan Timbang</h2>
+          <div class="btn-group">
+            <button id="btn-snapshot" type="button" class="btn btn-primary">Ambil Snapshot</button>
+            <button id="btn-live-toggle" type="button" class="btn btn-outline">Mulai Live Feed</button>
+          </div>
+        </div>
+
+        <div class="camera-controls">
+          <div class="field-group">
+            <label for="input-cam-ip">IP / Host Kamera (LAN Privat)</label>
+            <input id="input-cam-ip" type="text" placeholder="Contoh: 192.168.1.190" autocomplete="off" />
+          </div>
+          <div class="field-group port-field">
+            <label for="input-cam-port">Port HTTP</label>
+            <input id="input-cam-port" type="number" min="1" max="65535" value="80" />
+          </div>
+          <div class="field-group file-field">
+            <label for="input-local-photo">Atau Uji Foto Lokal</label>
+            <input id="input-local-photo" type="file" accept="image/jpeg,image/png,image/webp" />
+          </div>
+        </div>
+
+        <div class="viewport">
+          <img id="camera-preview" class="preview-img hidden" alt="Tampilan Kamera Timbangan" />
+          <div id="camera-placeholder" class="placeholder">
+            <p class="placeholder-title">Belum ada tampilan kamera</p>
+            <p class="placeholder-hint">
+              Masukkan IP kamera LAN, lalu klik <strong>Ambil Snapshot</strong> atau
+              <strong>Mulai Live Feed</strong>.
+            </p>
+          </div>
+        </div>
+
+        <details class="auth-panel">
+          <summary>Pengaturan Kredensial Kamera (Opsional — Default dari file .env)</summary>
+          <p class="auth-note">
+            Secara default aplikasi memakai <code>CAMERA_USER</code> dan <code>CAMERA_PASS</code>
+            dari file <code>.env</code> lokal. Isi kolom di bawah hanya jika ingin menimpa
+            kredensial untuk sesi ini.
+          </p>
+          <div class="auth-grid">
+            <div class="field-group">
+              <label for="input-cam-user">Username Kamera</label>
+              <input id="input-cam-user" type="text" placeholder="Username kamera" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label for="input-cam-pass">Password Kamera</label>
+              <input
+                id="input-cam-pass"
+                type="password"
+                placeholder="Password kamera"
+                autocomplete="off"
+              />
+            </div>
+            <div class="auth-submit">
+              <button id="btn-save-cam-auth" type="button" class="btn btn-primary">
+                Simpan Kredensial Kamera
+              </button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Bottom Full Width: Diagnostic Console -->
+      <section class="card log-card">
+        <div class="card-header">
+          <h2>Konsol Diagnostik Langsung</h2>
+          <button id="btn-clear-logs" type="button" class="btn btn-outline btn-sm">Bersihkan Log</button>
+        </div>
+        <ul id="diagnostic-log-list" class="log-list" aria-live="polite"></ul>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
   </body>
 </html>

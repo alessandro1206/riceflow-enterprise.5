@@ -28,6 +28,19 @@ function parseEvents(raw: any[]): LogisticsEvent[] {
   }));
 }
 
+const CalendarEvent: React.FC<{ event: LogisticsEvent }> = ({ event }) => (
+  <div className="p-1">
+    <div className="font-bold text-xs truncate">{event.title}</div>
+    <div className="text-[10px] truncate opacity-90">
+      {event.material} ({event.tons} Ton)
+    </div>
+  </div>
+);
+
+const CALENDAR_COMPONENTS = {
+  event: CalendarEvent,
+};
+
 export default function TradingCalendar({ state, setState }: TradingCalendarProps) {
   const [events, setEvents] = useState<LogisticsEvent[]>(() => {
     if (Array.isArray(state?.logisticsEvents) && state.logisticsEvents.length > 0) {
@@ -90,7 +103,11 @@ export default function TradingCalendar({ state, setState }: TradingCalendarProp
       start: ev.start instanceof Date ? ev.start.toISOString() : ev.start,
       end: ev.end instanceof Date ? ev.end.toISOString() : ev.end,
     }));
-    localStorage.setItem('rf_logistics_events', JSON.stringify(serialized));
+    try {
+      localStorage.setItem('rf_logistics_events', JSON.stringify(serialized));
+    } catch {
+      // Ignore storage write errors
+    }
     if (setState) {
       setState((prev: any) => ({ ...prev, logisticsEvents: serialized }));
     }
@@ -101,15 +118,6 @@ export default function TradingCalendar({ state, setState }: TradingCalendarProp
     setTons(0);
     setMaterial('Beras Premium');
   };
-
-  const EventComponent = ({ event }: { event: LogisticsEvent }) => (
-    <div className="p-1">
-      <div className="font-bold text-xs truncate">{event.title}</div>
-      <div className="text-[10px] truncate opacity-90">
-        {event.material} ({event.tons} Ton)
-      </div>
-    </div>
-  );
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm overflow-hidden flex flex-col h-[640px] w-full relative">
@@ -146,9 +154,7 @@ export default function TradingCalendar({ state, setState }: TradingCalendarProp
             defaultView={Views.MONTH}
             selectable
             onSelectSlot={handleSelectSlot}
-            components={{
-              event: EventComponent,
-            }}
+            components={CALENDAR_COMPONENTS}
             className="font-sans"
           />
         </div>
@@ -167,6 +173,21 @@ export default function TradingCalendar({ state, setState }: TradingCalendarProp
         .calendar-wrapper .rbc-toolbar button { border-radius: 8px; font-weight: 600; color: #475569; border-color: #e2e8f0; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 13px; }
         .calendar-wrapper .rbc-toolbar button.rbc-active { background-color: #065f46; color: white; border-color: #065f46; }
         .calendar-wrapper .rbc-toolbar button:hover:not(.rbc-active) { background-color: #f1f5f9; }
+
+        .dark .calendar-wrapper .rbc-calendar { border-color: #1e293b; background: #0f172a; color: #e2e8f0; }
+        .dark .calendar-wrapper .rbc-header { color: #94a3b8; background-color: #1e293b; border-bottom-color: #334155; border-left-color: #334155; }
+        .dark .calendar-wrapper .rbc-day-bg + .rbc-day-bg { border-left-color: #1e293b; }
+        .dark .calendar-wrapper .rbc-month-row + .rbc-month-row { border-top-color: #1e293b; }
+        .dark .calendar-wrapper .rbc-off-range-bg { background-color: #0b1220; }
+        .dark .calendar-wrapper .rbc-off-range { color: #475569; }
+        .dark .calendar-wrapper .rbc-today { background-color: rgba(6, 95, 70, 0.25); }
+        .dark .calendar-wrapper .rbc-toolbar-label { color: #f8fafc; font-weight: 700; }
+        .dark .calendar-wrapper .rbc-toolbar button { color: #cbd5e1; background-color: #1e293b; border-color: #334155; }
+        .dark .calendar-wrapper .rbc-toolbar button.rbc-active { background-color: #059669; color: #ffffff; border-color: #059669; }
+        .dark .calendar-wrapper .rbc-toolbar button:hover:not(.rbc-active) { background-color: #334155; color: #ffffff; }
+        .dark .calendar-wrapper .rbc-agenda-view table.rbc-agenda-table { border-color: #1e293b; color: #e2e8f0; }
+        .dark .calendar-wrapper .rbc-agenda-view table.rbc-agenda-table thead > tr > th,
+        .dark .calendar-wrapper .rbc-agenda-view table.rbc-agenda-table tbody > tr > td { border-color: #1e293b; }
       `}</style>
 
       {showModal && (

@@ -162,7 +162,11 @@ export default function Layout({
   const toggleSidebarCollapse = () => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
-      localStorage.setItem('rf_sidebar_collapsed', String(next));
+      try {
+        localStorage.setItem('rf_sidebar_collapsed', String(next));
+      } catch {
+        // Ignore storage write errors
+      }
       return next;
     });
   };
@@ -212,6 +216,8 @@ export default function Layout({
                 src={images.logoCrest}
                 alt="Logo PP Bumi Mas"
                 onError={(e) => {
+                  if (e.currentTarget.dataset.fallbackApplied) return;
+                  e.currentTarget.dataset.fallbackApplied = '1';
                   e.currentTarget.src = DEFAULT_BRAND_IMAGES.logoCrest;
                 }}
                 className="w-9 h-9 rounded-md object-contain bg-brand-900 p-0.5 shadow-sm shrink-0"
@@ -256,7 +262,11 @@ export default function Layout({
                 type="button"
                 onClick={() => {
                   setSidebarCollapsed(false);
-                  localStorage.setItem('rf_sidebar_collapsed', 'false');
+                  try {
+                    localStorage.setItem('rf_sidebar_collapsed', 'false');
+                  } catch {
+                    // Ignore storage write errors
+                  }
                   window.setTimeout(() => searchInputRef.current?.focus(), 60);
                 }}
                 title="Cari modul"
@@ -298,7 +308,11 @@ export default function Layout({
           </div>
 
           {/* Navigation Sections */}
-          <nav className="p-3 space-y-4 overflow-y-auto custom-scrollbar flex-1">
+          <nav
+            className={`p-3 space-y-4 flex-1 ${
+              isCompact ? 'overflow-visible' : 'overflow-y-auto custom-scrollbar'
+            }`}
+          >
             {NAV_ITEMS.map((section, si) => {
               const visibleItems = section.items.filter(
                 (item) =>
@@ -571,7 +585,7 @@ export default function Layout({
     >
       {/* Mobile Top Bar */}
       <header
-        className={`md:hidden sticky top-0 z-40 h-15 px-4 py-2.5 flex items-center justify-between border-b backdrop-blur-md print:hidden ${
+        className={`md:hidden sticky top-0 z-40 h-16 px-4 py-2.5 flex items-center justify-between border-b backdrop-blur-md print:hidden ${
           darkMode
             ? 'bg-slate-900/90 border-slate-800'
             : 'bg-white/90 border-neutral-200'
@@ -582,6 +596,8 @@ export default function Layout({
             src={images.logoCrest}
             alt="Logo PP Bumi Mas"
             onError={(e) => {
+              if (e.currentTarget.dataset.fallbackApplied) return;
+              e.currentTarget.dataset.fallbackApplied = '1';
               e.currentTarget.src = DEFAULT_BRAND_IMAGES.logoCrest;
             }}
             className="w-9 h-9 rounded-md object-contain bg-brand-900 p-0.5 shrink-0"
@@ -627,7 +643,7 @@ export default function Layout({
       {mobileMenuOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex print:hidden">
           <div
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm"
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside

@@ -31,11 +31,11 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
 
     setState((prev: any) => ({
       ...prev,
-      piles: prev.piles.map((p: any) =>
-        p.id === wb.pile ? { ...p, currentWeight: p.currentWeight + net } : p
+      piles: (Array.isArray(prev?.piles) ? prev.piles : []).map((p: any) =>
+        p.id === wb.pile ? { ...p, currentWeight: (Number(p.currentWeight) || 0) + net } : p
       ),
       purchaseBook: [
-        ...(prev.purchaseBook || []),
+        ...(prev?.purchaseBook || []),
         { ...wb, id: Date.now(), net, total, date: new Date().toISOString().split('T')[0] },
       ],
     }));
@@ -82,8 +82,8 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
       pileUsage[input.pileId] = (pileUsage[input.pileId] || 0) + input.weight;
     }
     for (const [pileId, needed] of Object.entries(pileUsage)) {
-      const pile = state.piles.find((p: any) => p.id === pileId);
-      if (!pile || pile.currentWeight < needed) {
+      const pile = piles.find((p: any) => p.id === pileId);
+      if (!pile || (Number(pile.currentWeight) || 0) < needed) {
         return alert(`Stok Tumpukan ${pileId} tidak cukup!`);
       }
     }
@@ -91,15 +91,15 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
     const yieldPercentage = totalInput > 0 ? (totalOutput / totalInput) * 100 : 0;
 
     setState((prev: any) => {
-      const newPiles = [...prev.piles];
-      const newInventory = [...prev.inventory];
+      const newPiles = [...(Array.isArray(prev?.piles) ? prev.piles : [])];
+      const newInventory = [...(Array.isArray(prev?.inventory) ? prev.inventory : [])];
 
       millInputs.forEach((inp) => {
         const idx = newPiles.findIndex((p) => p.id === inp.pileId);
         if (idx !== -1) {
           newPiles[idx] = {
             ...newPiles[idx],
-            currentWeight: newPiles[idx].currentWeight - inp.weight,
+            currentWeight: (Number(newPiles[idx].currentWeight) || 0) - inp.weight,
           };
         }
       });
@@ -109,7 +109,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
         if (idx !== -1) {
           newInventory[idx] = {
             ...newInventory[idx],
-            quantity: newInventory[idx].quantity + out.weight,
+            quantity: (Number(newInventory[idx].quantity) || 0) + out.weight,
           };
         }
       });
@@ -119,11 +119,11 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
         piles: newPiles,
         inventory: newInventory,
         productionBook: [
-          ...(prev.productionBook || []),
+          ...(prev?.productionBook || []),
           {
             id: `PROD-${Date.now()}`,
-            inputs: millInputs,
-            outputs: millOutputs,
+            inputs: millInputs.map((i) => ({ ...i })),
+            outputs: millOutputs.map((o) => ({ ...o })),
             totalInput,
             totalOutput,
             totalInputWeight: totalInput,
@@ -471,9 +471,10 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
                       className="flex-1 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-sm text-slate-900 dark:text-white"
                       value={inp.pileId}
                       onChange={(e) => {
-                        const newIn = [...millInputs];
-                        newIn[idx].pileId = e.target.value;
-                        setMillInputs(newIn);
+                        const val = e.target.value;
+                        setMillInputs((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, pileId: val } : row))
+                        );
                       }}
                     >
                       {piles.map((p: any) => (
@@ -488,15 +489,21 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
                       className="w-28 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold tabular-nums text-center text-slate-900 dark:text-white"
                       value={inp.weight || ''}
                       onChange={(e) => {
-                        const newIn = [...millInputs];
-                        newIn[idx].weight = Number(e.target.value);
-                        setMillInputs(newIn);
+                        const val = Number(e.target.value);
+                        setMillInputs((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, weight: val } : row))
+                        );
                       }}
                     />
                     <button
                       type="button"
-                      onClick={() => setMillInputs(millInputs.filter((_, i) => i !== idx))}
-                      className="p-2.5 rounded-md text-slate-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-900/30 transition-colors"
+                      disabled={millInputs.length <= 1}
+                      onClick={() => {
+                        if (millInputs.length > 1) {
+                          setMillInputs((prev) => prev.filter((_, i) => i !== idx));
+                        }
+                      }}
+                      className="p-2.5 rounded-md text-slate-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-900/30 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                       aria-label="Hapus baris input"
                     >
                       <Lucide.Trash2 className="w-4 h-4" />
@@ -532,9 +539,10 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
                       className="flex-1 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-semibold text-sm text-slate-900 dark:text-white"
                       value={out.productId}
                       onChange={(e) => {
-                        const newOut = [...millOutputs];
-                        newOut[idx].productId = e.target.value;
-                        setMillOutputs(newOut);
+                        const val = e.target.value;
+                        setMillOutputs((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, productId: val } : row))
+                        );
                       }}
                     >
                       {inventory.map((inv: any) => (
@@ -549,15 +557,21 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
                       className="w-28 h-11 px-3 bg-white dark:bg-slate-900 border border-neutral-border dark:border-slate-700 rounded-md font-mono font-bold tabular-nums text-center text-brand-700 dark:text-brand-400"
                       value={out.weight || ''}
                       onChange={(e) => {
-                        const newOut = [...millOutputs];
-                        newOut[idx].weight = Number(e.target.value);
-                        setMillOutputs(newOut);
+                        const val = Number(e.target.value);
+                        setMillOutputs((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, weight: val } : row))
+                        );
                       }}
                     />
                     <button
                       type="button"
-                      onClick={() => setMillOutputs(millOutputs.filter((_, i) => i !== idx))}
-                      className="p-2.5 rounded-md text-slate-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-900/30 transition-colors"
+                      disabled={millOutputs.length <= 1}
+                      onClick={() => {
+                        if (millOutputs.length > 1) {
+                          setMillOutputs((prev) => prev.filter((_, i) => i !== idx));
+                        }
+                      }}
+                      className="p-2.5 rounded-md text-slate-400 hover:text-error-600 hover:bg-error-50 dark:hover:bg-error-900/30 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                       aria-label="Hapus baris output"
                     >
                       <Lucide.Trash2 className="w-4 h-4" />

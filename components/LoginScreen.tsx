@@ -25,21 +25,22 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
   const [error, setError] = useState('');
   const [errorKind, setErrorKind] = useState<ErrorKind>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
+  const isLocked = lockoutSeconds > 0;
 
   useEffect(() => {
-    if (lockoutSeconds <= 0) return;
+    if (!isLocked) return;
     const timer = window.setInterval(() => {
-      setLockoutSeconds((prev) => {
-        if (prev <= 1) {
-          setError('');
-          setErrorKind(null);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setLockoutSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [lockoutSeconds]);
+  }, [isLocked]);
+
+  useEffect(() => {
+    if (lockoutSeconds === 0 && errorKind === 'locked') {
+      setError('');
+      setErrorKind(null);
+    }
+  }, [lockoutSeconds, errorKind]);
 
   const handleLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -66,22 +67,32 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
       if (res.ok && data.access_token) {
         const normalizedRole = ((data.role || 'operator') as string).toLowerCase() as UserRole;
         const resolvedUser = data.username || username.trim();
-        localStorage.setItem('jwt_token', data.access_token);
-        localStorage.setItem('rf_role', normalizedRole);
-        localStorage.setItem('rf_username', resolvedUser);
+        try {
+          localStorage.setItem('jwt_token', data.access_token);
+          localStorage.setItem('rf_role', normalizedRole);
+          localStorage.setItem('rf_username', resolvedUser);
+        } catch {
+          // Ignore storage quota errors
+        }
         onLogin(data.access_token, normalizedRole, resolvedUser);
       } else if (res.status === 429) {
         const retryAfter = Number(data.retry_after) || 300;
         setLockoutSeconds(retryAfter);
         setErrorKind('locked');
-        setError(data.error || 'Terlalu banyak percobaan login. Coba lagi setelah hitung mundur.');
+        setError(
+          data.error ||
+            data.msg ||
+            'Terlalu banyak percobaan login. Coba lagi setelah hitung mundur.'
+        );
       } else {
         setErrorKind('credentials');
         const remainingNote =
           typeof data.attempts_remaining === 'number' && data.attempts_remaining <= 2
             ? ` (${data.attempts_remaining} percobaan tersisa)`
             : '';
-        setError(`${data.error || 'Username atau password tidak sesuai.'}${remainingNote}`);
+        setError(
+          `${data.error || data.msg || 'Username atau password tidak sesuai.'}${remainingNote}`
+        );
       }
     } catch {
       setErrorKind('network');
@@ -90,8 +101,6 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
       setLoading(false);
     }
   };
-
-  const isLocked = lockoutSeconds > 0;
 
   return (
     <div className="min-h-screen bg-[#F4F6F5] flex items-center justify-center p-4 sm:p-6 lg:p-8 font-sans selection:bg-brand-200 selection:text-brand-900">
@@ -105,6 +114,8 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
                 src={images.logoCrest}
                 alt="Logo PP Bumi Mas"
                 onError={(e) => {
+                  if (e.currentTarget.dataset.fallbackApplied) return;
+                  e.currentTarget.dataset.fallbackApplied = '1';
                   e.currentTarget.src = DEFAULT_BRAND_IMAGES.logoCrest;
                 }}
                 className="w-7 h-7 rounded object-contain bg-brand-900 p-0.5 shrink-0"
@@ -175,7 +186,10 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
                   value={username}
                   onChange={(e) => {
                     setUsername(e.target.value);
-                    if (errorKind === 'credentials' || errorKind === 'validation') setError('');
+                    if (errorKind === 'credentials' || errorKind === 'validation') {
+                      setError('');
+                      setErrorKind(null);
+                    }
                   }}
                   disabled={isLocked}
                   placeholder="admin"
@@ -202,7 +216,10 @@ export default function LoginScreen({ onLogin, onBack }: LoginScreenProps) {
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
-                      if (errorKind === 'credentials' || errorKind === 'validation') setError('');
+                      if (errorKind === 'credentials' || errorKind === 'validation') {
+                        setError('');
+                        setErrorKind(null);
+                      }
                     }}
                     disabled={isLocked}
                     placeholder="Masukkan password"
