@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "riceflow-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-18",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pp-bumi-mas-db",
+      "database_id": "cf2edbcb-0724-42c9-b348-f67a521614cc"
+    }
+  ],
+  "vars": {
+    "CORS_ORIGINS": "http://localhost:3000,http://localhost:5173,https://pp-bumi-mas-tau.vercel.app",
+    "JWT_EXPIRES_HOURS": "8"
+  }
+}
