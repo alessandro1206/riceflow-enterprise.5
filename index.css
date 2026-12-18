@@ -1,14 +1,18 @@
+html {
+  scroll-behavior: smooth;
+}
+
 :root {
-  --rf-canvas: #f6f8f7;
+  --rf-canvas: #f6f3ec;
   --rf-surface: #ffffff;
-  --rf-border: #e2e8f0;
-  --rf-ink: #0f172a;
-  --rf-subtext: #64748b;
+  --rf-border: #e2ded3;
+  --rf-ink: #171c19;
+  --rf-subtext: #535a53;
   --rf-brand-600: #059669;
   --rf-brand-800: #065f46;
-  --rf-brand-900: #064e3b;
-  --rf-paddy-50: #fffbeb;
-  --rf-paddy-600: #d97706;
+  --rf-brand-900: #0e2f24;
+  --rf-paddy-50: #faf6eb;
+  --rf-paddy-600: #b8862e;
 }
 
 .dark body {
