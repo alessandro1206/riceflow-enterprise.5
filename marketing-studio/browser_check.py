@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as p:
             page.locator('[data-idea="1"]').click()
             expect(page.locator('#gaya')).to_have_value('Lucu')
             expect(page.locator('#mode')).to_have_value('online')
-            page.wait_for_function("document.querySelector('#picture').naturalWidth>0")
+            expect(page.locator('#picture')).to_have_js_property('naturalWidth',540)
             page.locator('#generate').click()
             expect(page.locator('#text')).to_have_value('NASKAH Tim sambal atau kecap?')
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
