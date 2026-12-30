@@ -31,7 +31,8 @@ Severity is relative to production data integrity, based on source inspection, n
 ## Validation
 - Node 24 tests: mock worker D1 binding backed by in-memory SQLite. Tests cover current role enforcement, expired/deleted account JWT rejection, state revisions, stale/malformed snapshots, and exact CORS origin allowlist.
 - Worker, Tailwind config and PostCSS config syntax checked.
-- Frontend full build, TS type check, manual visual/responsive accessibility review, Worker/D1 integration tests and desktop tests remain necessary. Dependency installation was unavailable in the restricted local environment.
+- GitHub Actions successfully installed dependencies, passed `npm run check`, and completed `npm run build` on the initial modernization commits. The local environment could not install dependencies.
+- Browser smoke checks are wired to use a mocked API, including role-aware navigation and initial cloud-load safety. Live Worker/D1 integration, manual visual/accessibility validation and desktop tests remain necessary.
 - Existing real database was not accessed, modified, reset or migrated.
 
 ## Deployment contract — important
