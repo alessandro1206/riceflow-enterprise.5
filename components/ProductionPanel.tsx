@@ -4,7 +4,7 @@ import { API_BASE, fCurrency, getAuthHeaders } from '../config';
 
 export default function ProductionPanel({ state, setState }: { state: any; setState: any }) {
   const [tab, setTab] = useState<'timbangan' | 'giling' | 'biaya' | 'stok'>('timbangan');
-  const [showTechSpecs, setShowTechSpecs] = useState(true);
+  const [showTechSpecs, setShowTechSpecs] = useState(false);
   const [millInputs, setMillInputs] = useState([{ pileId: 'A', weight: 0 }]);
   const [millOutputs, setMillOutputs] = useState([{ productId: 'p1', weight: 0 }]);
   const [wb, setWb] = useState({ plate: '', sup: '', gross: 0, tare: 0, price: 6000, pile: 'A' });
@@ -16,7 +16,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
 
   const addJournal = (desc: string, lines: any[]) => {
     const entry = {
-      id: `JRN-${Date.now()}`,
+      id: `JRN-${crypto.randomUUID()}`,
       date: new Date().toISOString().split('T')[0],
       description: desc,
       lines,
@@ -26,6 +26,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
 
   const handleTimbangan = () => {
     const net = wb.gross - wb.tare;
+    if (!Number.isFinite(net) || !Number.isFinite(wb.price) || wb.price < 0 || wb.tare < 0 || !piles.some((p: any) => p.id === wb.pile)) return alert('Periksa berat, harga, dan lokasi stok.');
     if (net <= 0) return alert('Netto tidak valid!');
     if (!wb.sup.trim()) return alert('Nama petani/supplier wajib diisi!');
     const total = net * wb.price;
@@ -89,6 +90,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
       }
     }
 
+    if (totalOutput > totalInput || millInputs.some(i => !Number.isFinite(i.weight)) || millOutputs.some(o => !Number.isFinite(o.weight) || !inventory.some((item: any) => item.id === o.productId))) return alert('Periksa input dan output produksi. Output tidak boleh melebihi input.');
     const yieldPercentage = totalInput > 0 ? (totalOutput / totalInput) * 100 : 0;
 
     setState((prev: any) => {
@@ -122,7 +124,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
         productionBook: [
           ...(prev?.productionBook || []),
           {
-            id: `PROD-${Date.now()}`,
+            id: `PROD-${crypto.randomUUID()}`,
             inputs: millInputs.map((i) => ({ ...i })),
             outputs: millOutputs.map((o) => ({ ...o })),
             totalInput,
@@ -280,7 +282,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
               return (
                 <div
                   key={spec.label}
-                  className={`px-3 py-2 rounded-md border text-[11px] font-bold flex items-center gap-2 ${spec.tone}`}
+                  className={`px-3 py-2 rounded-md border text-xs font-bold flex items-center gap-2 ${spec.tone}`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span className="leading-snug">{spec.label}</span>
@@ -319,7 +321,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
                 <Lucide.Scale className="w-5 h-5 text-brand-600" />
                 Timbangan Manual &amp; ALPR
               </h3>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-50 border border-brand-200 text-brand-700 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 text-[11px] font-bold">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-50 border border-brand-200 text-brand-700 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 text-xs font-bold">
                 <Lucide.Truck className="w-3.5 h-3.5" />
                 {wb.plate ? `${wb.plate} • Siap` : 'Siap Timbang'}
               </span>
@@ -410,7 +412,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
             {/* Live Calculated Netto Highlight */}
             <div className="flex items-center justify-between rounded-md border border-brand-200 bg-brand-50 dark:bg-brand-900/30 dark:border-brand-800 px-4 py-3.5">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-brand-800 dark:text-brand-300">
+                <p className="text-xs font-bold uppercase tracking-wider text-brand-800 dark:text-brand-300">
                   NETTO TERHITUNG ({fCurrency(wb.price || 0)}/kg)
                 </p>
                 <p className="text-heading-2 font-bold font-mono tabular-nums text-brand-900 dark:text-white mt-0.5">
@@ -494,7 +496,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
               </p>
             </div>
             <div className="rounded-md border border-warning-300 bg-warning-50 dark:bg-warning-900/30 dark:border-warning-800 px-4 py-2.5 text-right">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-warning-700 dark:text-warning-300">
+              <p className="text-xs font-bold uppercase tracking-wider text-warning-700 dark:text-warning-300">
                 TOTAL INPUT PRODUKSI
               </p>
               <p className="text-heading-2 font-bold font-mono tabular-nums text-warning-800 dark:text-warning-200">
@@ -646,7 +648,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
               {/* Deep Forest Dark Yield Summary Card */}
               <div className="rounded-lg bg-brand-900 text-white px-5 py-4 flex items-center justify-between gap-4 shadow-sm">
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-brand-200">
+                  <p className="text-xs font-bold uppercase tracking-wider text-brand-200">
                     TOTAL OUTPUT HASIL
                   </p>
                   <p className="text-heading-2 font-bold font-mono tabular-nums text-white mt-0.5">
@@ -654,14 +656,14 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-brand-200">
+                  <p className="text-xs font-bold uppercase tracking-wider text-brand-200">
                     RENDEMEN GILING
                   </p>
                   <div className="flex items-baseline justify-end gap-2 mt-0.5">
                     <span className="text-heading-1 font-bold font-mono tabular-nums text-brand-300">
                       {liveYield.toFixed(1)}%
                     </span>
-                    <span className="text-[11px] font-semibold text-warning-300">
+                    <span className="text-xs font-semibold text-warning-300">
                       Target ≥65%
                     </span>
                   </div>
@@ -800,7 +802,7 @@ export default function ProductionPanel({ state, setState }: { state: any; setSt
                         Pile {p.id}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        className={`px-2 py-0.5 rounded-full text-xs font-bold border ${
                           isGkp
                             ? 'bg-warning-50 text-warning-800 border-warning-300 dark:bg-warning-900/30 dark:text-warning-300 dark:border-warning-800'
                             : 'bg-brand-50 text-brand-700 border-brand-200 dark:bg-brand-900/30 dark:text-brand-300 dark:border-brand-800'

@@ -118,7 +118,7 @@ export default function AccountingPanel() {
             <div className="bg-white dark:bg-slate-900 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm overflow-hidden">
               <div className="px-6 py-4 bg-brand-800 text-white flex items-center justify-between">
                 <h3 className="text-heading-3 font-bold">ASET</h3>
-                <span className="text-[11px] font-semibold text-brand-200 uppercase tracking-wider">
+                <span className="text-xs font-semibold text-brand-200 uppercase tracking-wider">
                   Aktiva Lancar
                 </span>
               </div>
@@ -154,7 +154,7 @@ export default function AccountingPanel() {
             <div className="bg-white dark:bg-slate-900 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm overflow-hidden">
               <div className="px-6 py-4 bg-brand-900 text-white flex items-center justify-between">
                 <h3 className="text-heading-3 font-bold">LIABILITAS &amp; MODAL</h3>
-                <span className="text-[11px] font-semibold text-warning-300 uppercase tracking-wider">
+                <span className="text-xs font-semibold text-warning-300 uppercase tracking-wider">
                   Pasiva
                 </span>
               </div>
@@ -224,7 +224,7 @@ export default function AccountingPanel() {
               },
             ].map((s, i) => (
               <div key={i} className={`rounded-lg border p-5 shadow-sm ${s.cardClass}`}>
-                <p className="text-[11px] font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider mb-2">
+                <p className="text-xs font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider mb-2">
                   {s.label}
                 </p>
                 <p className={`text-heading-2 font-bold font-mono tabular-nums ${s.colorClass}`}>
@@ -255,7 +255,7 @@ export default function AccountingPanel() {
             {purchases.map((p, i) => (
               <div key={`p-${i}`} className="p-4 hover:bg-neutral-50/70 dark:hover:bg-slate-800/40">
                 <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-bold text-warning-800 bg-warning-50 border border-warning-200 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300 px-2.5 py-0.5 rounded-full">
+                  <span className="text-xs font-bold text-warning-800 bg-warning-50 border border-warning-200 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300 px-2.5 py-0.5 rounded-full">
                     {formatDate(p.date)}
                   </span>
                   <span className="text-caption text-subtext-color dark:text-slate-400">
@@ -281,7 +281,7 @@ export default function AccountingPanel() {
             {sales.map((s, i) => (
               <div key={`s-${i}`} className="p-4 hover:bg-neutral-50/70 dark:hover:bg-slate-800/40">
                 <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-bold text-brand-800 bg-brand-50 border border-brand-200 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 px-2.5 py-0.5 rounded-full">
+                  <span className="text-xs font-bold text-brand-800 bg-brand-50 border border-brand-200 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 px-2.5 py-0.5 rounded-full">
                     {formatDate(s.date)}
                   </span>
                   <span className="text-caption text-subtext-color dark:text-slate-400">
@@ -307,7 +307,7 @@ export default function AccountingPanel() {
             {expenses.map((e, i) => (
               <div key={`e-${i}`} className="p-4 hover:bg-neutral-50/70 dark:hover:bg-slate-800/40">
                 <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-bold text-error-700 bg-error-50 border border-error-200 dark:bg-error-900/30 dark:border-error-800 dark:text-error-300 px-2.5 py-0.5 rounded-full">
+                  <span className="text-xs font-bold text-error-700 bg-error-50 border border-error-200 dark:bg-error-900/30 dark:border-error-800 dark:text-error-300 px-2.5 py-0.5 rounded-full">
                     {formatDate(e.date)}
                   </span>
                   <span className="text-caption text-subtext-color dark:text-slate-400">
@@ -362,7 +362,7 @@ export default function AccountingPanel() {
           <div className="bg-white dark:bg-slate-900 rounded-lg border border-neutral-border dark:border-slate-800 shadow-sm overflow-x-auto">
             <table className="w-full text-body">
               <thead className="bg-neutral-50 dark:bg-slate-800/60 border-b border-neutral-border dark:border-slate-800">
-                <tr className="text-subtext-color dark:text-slate-400 font-bold text-[11px] uppercase tracking-wider">
+                <tr className="text-subtext-color dark:text-slate-400 font-bold text-xs uppercase tracking-wider">
                   <th className="px-5 py-3 text-left">Tanggal</th>
                   <th className="px-5 py-3 text-left">Keterangan</th>
                   <th className="px-5 py-3 text-right">Debet</th>

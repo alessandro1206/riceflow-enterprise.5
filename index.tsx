@@ -1,4 +1,5 @@
 import React from 'react';
+import './index.css';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { BrandImageProvider } from './BrandImageContext';
@@ -19,15 +20,7 @@ class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="p-8 m-8 bg-red-50 border-4 border-red-500 rounded-xl">
-          <h1 className="text-3xl font-black text-red-600 mb-4">CRASH DETECTED</h1>
-          <p className="text-xl font-bold font-mono text-red-800 break-words">
-            {this.state.error?.toString()}
-          </p>
-          <pre className="mt-4 p-4 bg-white rounded overflow-auto text-sm">
-            {this.state.error?.stack}
-          </pre>
-        </div>
+        <div className="rf-loading-shell"><div className="rf-card rf-loading-card"><h1>RiceFlow tidak dapat dimuat</h1><p>Coba muat ulang halaman. Jika masalah tetap terjadi, hubungi administrator.</p><button className="rf-primary" onClick={() => window.location.reload()}>Muat ulang</button></div></div>
       );
     }
     return this.props.children;

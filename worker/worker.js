@@ -8,7 +8,6 @@ const ALLOWED_BRAND_IMAGE_KEYS = new Set([
   'horecaKilang',
 ]);
 const DATA_URI_IMG_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
-const VERCEL_ORIGIN_RE = /^https:\/\/(pp-bumi-mas|riceflow-enterprise)[a-z0-9-]*\.vercel\.app$/i;
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_LOGIN_ATTEMPTS = 5;
@@ -88,7 +87,7 @@ async function verifyPassword(password, storedHash) {
   const iterations = parseInt(parts[2], 10);
   const salt = hexToBytes(parts[3]);
   const expectedHex = parts[4];
-  if (!Number.isFinite(iterations) || iterations < 1000 || salt.length === 0 || !expectedHex) {
+  if (!Number.isFinite(iterations) || iterations < 1000 || iterations > 1000000 || salt.length === 0 || !expectedHex) {
     return false;
   }
   const keyMaterial = await crypto.subtle.importKey(
@@ -151,7 +150,7 @@ async function verifyJwt(token, secret) {
     }
     const claims = JSON.parse(new TextDecoder().decode(fromBase64Url(payloadB64)));
     const nowSec = Math.floor(Date.now() / 1000);
-    if (typeof claims.exp === 'number' && claims.exp < nowSec) {
+    if (!Number.isFinite(claims.exp) || claims.exp <= nowSec) {
       return { ok: false, error: 'Token expired. Please log in again.' };
     }
     return { ok: true, claims };
@@ -171,7 +170,6 @@ function isAllowedOrigin(origin, env) {
     .filter(Boolean);
   const cleanOrigin = origin.trim().replace(/\/+$/, '');
   if (configured.includes(cleanOrigin)) return true;
-  if (VERCEL_ORIGIN_RE.test(cleanOrigin)) return true;
   return false;
 }
 
@@ -183,12 +181,13 @@ function buildSecurityHeaders(request, env, path, extra = {}) {
     headers.set('Vary', 'Origin');
   }
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-KEY');
+  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-KEY, X-RiceFlow-Revision');
+  headers.set('Access-Control-Expose-Headers', 'X-RiceFlow-Revision');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('X-Frame-Options', 'DENY');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  if (path.startsWith('/api/auth') || path.startsWith('/api/finance')) {
+  if (path.startsWith('/api/')) {
     headers.set('Cache-Control', 'no-store');
   }
   return headers;
@@ -205,6 +204,11 @@ function jsonResponse(request, env, path, data, status = 200, extraHeaders = {})
 // ==========================================
 // VALIDATION & SANITIZATION HELPERS
 // ==========================================
+async function stateRevision(serialized) {
+  if (typeof serialized !== 'string') return 'empty';
+  return bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', textEncoder.encode(serialized))));
+}
+
 function safeNumber(val, { min = 0, max = 1e12, defaultValue = 0 } = {}) {
   if (val === undefined || val === null || val === '') {
     if (defaultValue === null) return null;
@@ -212,7 +216,7 @@ function safeNumber(val, { min = 0, max = 1e12, defaultValue = 0 } = {}) {
       ? defaultValue
       : null;
   }
-  if (typeof val === 'boolean') return null;
+  if (typeof val !== 'number' && typeof val !== 'string') return null;
   const num = Number(val);
   if (!Number.isFinite(num) || num < min || num > max) return null;
   return num;
@@ -227,6 +231,7 @@ function parseIsoDate(raw) {
     ? new Date(`${cleaned}T00:00:00.000Z`)
     : new Date(cleaned);
   if (Number.isNaN(d.getTime())) return { ok: false, value: null };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned) && d.toISOString().slice(0, 10) !== cleaned) return { ok: false, value: null };
   return { ok: true, value: d.toISOString() };
 }
 
@@ -251,9 +256,26 @@ async function readJsonBody(request) {
   if (lenHeader && parseInt(lenHeader, 10) > MAX_BODY_BYTES) {
     return { tooLarge: true, data: null };
   }
-  const raw = await request.text();
-  if (textEncoder.encode(raw).length > MAX_BODY_BYTES) {
-    return { tooLarge: true, data: null };
+  // Enforce the limit while streaming, including requests without Content-Length.
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let raw = '', total = 0;
+  if (reader) {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_BODY_BYTES) {
+          await reader.cancel();
+          return { tooLarge: true, data: null };
+        }
+        raw += decoder.decode(value, { stream: true });
+      }
+      raw += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
   }
   if (!raw.trim()) return { tooLarge: false, data: {} };
   try {
@@ -520,9 +542,14 @@ async function requireAuth(request, env, path, allowedRoles = null) {
   }
   const sub = verified.claims?.sub;
   const username = typeof sub === 'object' && sub ? sub.username : String(sub || '');
-  const role = String(
-    verified.claims?.role || (typeof sub === 'object' && sub ? sub.role : '') || 'operator'
-  ).toLowerCase();
+  // Resolve current permissions on every request so role changes take immediate effect.
+  const currentUser = username && await env.DB.prepare(
+    'SELECT username, role FROM users WHERE username = ? LIMIT 1'
+  ).bind(username).first();
+  const role = String(currentUser?.role || '').toLowerCase();
+  if (!currentUser || !VALID_ROLES.has(role)) {
+    return { ok: false, response: jsonResponse(request, env, path, { error: 'Sesi tidak berlaku.' }, 401) };
+  }
 
   if (allowedRoles && !allowedRoles.includes(role)) {
     return {
@@ -530,7 +557,7 @@ async function requireAuth(request, env, path, allowedRoles = null) {
       response: jsonResponse(request, env, path, { error: 'Forbidden: insufficient role' }, 403),
     };
   }
-  return { ok: true, user: { username, role } };
+  return { ok: true, user: { username: currentUser.username, role } };
 }
 
 // ==========================================
@@ -667,8 +694,8 @@ async function handleApiRequest(request, env, path) {
     if (username.length < 3 || username.length > 50) {
       return jsonResponse(request, env, path, { error: 'Username harus 3–50 karakter.' }, 400);
     }
-    if (password.length < 8) {
-      return jsonResponse(request, env, path, { error: 'Password minimal 8 karakter.' }, 400);
+    if (password.length < 8 || password.length > 256) {
+      return jsonResponse(request, env, path, { error: 'Password harus 8–256 karakter.' }, 400);
     }
     if (!VALID_ROLES.has(role)) {
       return jsonResponse(request, env, path, { error: 'Peran tidak valid.' }, 400);
@@ -736,7 +763,10 @@ async function handleApiRequest(request, env, path) {
       }
     }
 
-    await env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(newRole, userId).run();
+    const update = await env.DB.prepare(
+      "UPDATE users SET role = ? WHERE id = ? AND (LOWER(role) != 'admin' OR ? = 'admin' OR (SELECT COUNT(*) FROM users WHERE LOWER(role) = 'admin') > 1)"
+    ).bind(newRole, userId, newRole).run();
+    if (!update.meta?.changes) return jsonResponse(request, env, path, { error: 'Perubahan peran ditolak.' }, 409);
     return jsonResponse(request, env, path, {
       success: true,
       id: targetUser.id,
@@ -835,13 +865,14 @@ async function handleApiRequest(request, env, path) {
     const record = await env.DB.prepare(
       'SELECT state_json FROM system_state ORDER BY id ASC LIMIT 1'
     ).first();
+    const revision = await stateRevision(record?.state_json);
     if (!record || !record.state_json) {
-      return jsonResponse(request, env, path, null);
+      return jsonResponse(request, env, path, null, 200, { 'X-RiceFlow-Revision': revision });
     }
     try {
-      return jsonResponse(request, env, path, JSON.parse(record.state_json));
+      return jsonResponse(request, env, path, JSON.parse(record.state_json), 200, { 'X-RiceFlow-Revision': revision });
     } catch {
-      return jsonResponse(request, env, path, null);
+      return jsonResponse(request, env, path, { error: 'Data ERP tidak dapat dibaca.' }, 500);
     }
   }
 
@@ -855,31 +886,42 @@ async function handleApiRequest(request, env, path) {
       return jsonResponse(request, env, path, { error: 'Payload state JSON tidak valid.' }, 400);
     }
 
+    const requiredArrays = ['piles', 'inventory', 'productionBook', 'purchaseBook', 'salesBook', 'expenseBook', 'journal'];
+    if (requiredArrays.some((key) => !Array.isArray(data[key]) || data[key].some((row) => !row || typeof row !== 'object' || Array.isArray(row)))) {
+      return jsonResponse(request, env, path, { error: 'Struktur data ERP tidak lengkap.' }, 400);
+    }
     const serialized = JSON.stringify(data);
     const nowIso = new Date().toISOString();
-    const existing = await env.DB.prepare('SELECT id FROM system_state ORDER BY id ASC LIMIT 1').first();
+    const existing = await env.DB.prepare('SELECT id, state_json FROM system_state ORDER BY id ASC LIMIT 1').first();
+    const revision = await stateRevision(existing?.state_json);
+    const suppliedRevision = request.headers.get('X-RiceFlow-Revision');
+    if (!suppliedRevision) return jsonResponse(request, env, path, { error: 'Muat ulang aplikasi sebelum menyimpan.' }, 428);
+    if (suppliedRevision !== revision) return jsonResponse(request, env, path, { error: 'Data telah berubah. Muat ulang sebelum menyimpan.' }, 409);
+    const guard = 'EXISTS (SELECT 1 FROM system_state WHERE updated_at = ? AND state_json = ? AND id = (SELECT MIN(id) FROM system_state))';
+    const guarded = (sql, values = []) => env.DB.prepare(sql).bind(...values, nowIso, serialized);
 
     const stmts = [];
     if (!existing) {
       stmts.push(
-        env.DB.prepare('INSERT INTO system_state (state_json, updated_at) VALUES (?, ?)').bind(
+        env.DB.prepare('INSERT INTO system_state (state_json, updated_at) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM system_state)').bind(
           serialized,
           nowIso
         )
       );
     } else {
       stmts.push(
-        env.DB.prepare('UPDATE system_state SET state_json = ?, updated_at = ? WHERE id = ?').bind(
+        env.DB.prepare('UPDATE system_state SET state_json = ?, updated_at = ? WHERE id = ? AND state_json = ?').bind(
           serialized,
           nowIso,
-          existing.id
+          existing.id,
+          existing.state_json
         )
       );
     }
 
-    stmts.push(env.DB.prepare('DELETE FROM inventory'));
-    stmts.push(env.DB.prepare('DELETE FROM production_book'));
-    stmts.push(env.DB.prepare('DELETE FROM journal'));
+    stmts.push(guarded('DELETE FROM inventory WHERE ' + guard));
+    stmts.push(guarded('DELETE FROM production_book WHERE ' + guard));
+    stmts.push(guarded('DELETE FROM journal WHERE ' + guard));
 
     const seenInv = new Set();
     if (Array.isArray(data.inventory)) {
@@ -892,9 +934,7 @@ async function handleApiRequest(request, env, path) {
         const qty = safeNumber(item.quantity, { min: 0, defaultValue: 0 }) ?? 0;
         const thresh = safeNumber(item.minimum_threshold, { min: 0, defaultValue: 1000 }) ?? 1000;
         stmts.push(
-          env.DB.prepare(
-            'INSERT INTO inventory (id, item_name, quantity, minimum_threshold) VALUES (?, ?, ?, ?)'
-          ).bind(id, itemName, qty, thresh)
+          guarded('INSERT INTO inventory (id, item_name, quantity, minimum_threshold) SELECT ?, ?, ?, ? WHERE ' + guard, [id, itemName, qty, thresh])
         );
       });
     }
@@ -913,9 +953,7 @@ async function handleApiRequest(request, env, path) {
           safeNumber(prod.totalOutputWeight ?? prod.totalOutput, { min: 0, defaultValue: 0 }) ?? 0;
         const yld = safeNumber(prod.yieldPercentage, { min: 0, max: 100, defaultValue: 0 }) ?? 0;
         stmts.push(
-          env.DB.prepare(
-            'INSERT INTO production_book (id, date, total_input_weight, total_output_weight, yield_percentage) VALUES (?, ?, ?, ?, ?)'
-          ).bind(id, dateStr, inW, outW, yld)
+          guarded('INSERT INTO production_book (id, date, total_input_weight, total_output_weight, yield_percentage) SELECT ?, ?, ?, ?, ? WHERE ' + guard, [id, dateStr, inW, outW, yld])
         );
       });
     }
@@ -930,17 +968,14 @@ async function handleApiRequest(request, env, path) {
         const dateStr = jrn.date != null ? String(jrn.date).slice(0, 50) : null;
         const desc = jrn.description != null ? String(jrn.description).slice(0, 255) : null;
         stmts.push(
-          env.DB.prepare('INSERT INTO journal (id, date, description) VALUES (?, ?, ?)').bind(
-            id,
-            dateStr,
-            desc
-          )
+          guarded('INSERT INTO journal (id, date, description) SELECT ?, ?, ? WHERE ' + guard, [id, dateStr, desc])
         );
       });
     }
 
-    await env.DB.batch(stmts);
-    return jsonResponse(request, env, path, { success: true });
+    const results = await env.DB.batch(stmts);
+    if (!results[0]?.meta?.changes) return jsonResponse(request, env, path, { error: 'Perubahan bersamaan terdeteksi.' }, 409);
+    return jsonResponse(request, env, path, { success: true }, 200, { 'X-RiceFlow-Revision': await stateRevision(serialized) });
   }
 
   // ------------------------------------------

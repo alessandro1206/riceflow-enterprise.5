@@ -31,7 +31,7 @@ function parseEvents(raw: any[]): LogisticsEvent[] {
 const CalendarEvent: React.FC<{ event: LogisticsEvent }> = ({ event }) => (
   <div className="p-1">
     <div className="font-bold text-xs truncate">{event.title}</div>
-    <div className="text-[10px] truncate opacity-90">
+    <div className="text-xs truncate opacity-90">
       {event.material} ({event.tons} Ton)
     </div>
   </div>
@@ -43,31 +43,14 @@ const CALENDAR_COMPONENTS = {
 
 export default function TradingCalendar({ state, setState }: TradingCalendarProps) {
   const [events, setEvents] = useState<LogisticsEvent[]>(() => {
-    if (Array.isArray(state?.logisticsEvents) && state.logisticsEvents.length > 0) {
+    if (Array.isArray(state?.logisticsEvents)) {
       return parseEvents(state.logisticsEvents);
     }
-    try {
-      const saved = localStorage.getItem('rf_logistics_events');
-      if (saved) {
-        return parseEvents(JSON.parse(saved));
-      }
-    } catch {
-      // ignore corrupted storage
-    }
-    return [
-      {
-        id: '1',
-        title: 'B 1234 CD / Budi',
-        material: 'Beras Premium',
-        tons: 10,
-        start: new Date(),
-        end: new Date(),
-      },
-    ];
+    return [];
   });
 
   React.useEffect(() => {
-    if (Array.isArray(state?.logisticsEvents) && state.logisticsEvents.length > 0) {
+    if (Array.isArray(state?.logisticsEvents)) {
       setEvents(parseEvents(state.logisticsEvents));
     }
   }, [state?.logisticsEvents]);
@@ -103,11 +86,6 @@ export default function TradingCalendar({ state, setState }: TradingCalendarProp
       start: ev.start instanceof Date ? ev.start.toISOString() : ev.start,
       end: ev.end instanceof Date ? ev.end.toISOString() : ev.end,
     }));
-    try {
-      localStorage.setItem('rf_logistics_events', JSON.stringify(serialized));
-    } catch {
-      // Ignore storage write errors
-    }
     if (setState) {
       setState((prev: any) => ({ ...prev, logisticsEvents: serialized }));
     }

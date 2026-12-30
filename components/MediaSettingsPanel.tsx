@@ -191,7 +191,7 @@ export default function MediaSettingsPanel({
       >
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-800 dark:bg-brand-900/40 dark:border-brand-700 dark:text-brand-300 text-[11px] font-bold">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-800 dark:bg-brand-900/40 dark:border-brand-700 dark:text-brand-300 text-xs font-bold">
               <Lucide.Image className="w-3.5 h-3.5" />
               Kustomisasi Mandiri
             </span>
@@ -309,7 +309,7 @@ export default function MediaSettingsPanel({
             </span>
           </div>
           {!isAuthenticated && (
-            <span className="text-[11px] font-medium text-slate-500">
+            <span className="text-xs font-medium text-slate-500">
               Tips: Masuk sebagai Admin/Manajer untuk sinkronisasi ke server pabrik.
             </span>
           )}
@@ -379,7 +379,7 @@ export default function MediaSettingsPanel({
                     </p>
                   </div>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold shrink-0 ${
+                    className={`px-2.5 py-0.5 rounded-full border text-xs font-bold shrink-0 ${
                       isCustom
                         ? 'bg-warning-50 border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-700 dark:text-warning-300'
                         : 'bg-neutral-100 border-neutral-200 text-slate-600 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'
@@ -432,7 +432,7 @@ export default function MediaSettingsPanel({
                       <span>Mengompresi...</span>
                     </div>
                   )}
-                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-slate-900/75 text-white text-[10px] font-medium backdrop-blur-sm">
+                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-slate-900/75 text-white text-xs font-medium backdrop-blur-sm">
                     {slot.recommended} • Tarik &amp; lepas file di sini
                   </span>
                 </div>

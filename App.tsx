@@ -1,18 +1,18 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { API_BASE, INITIAL_STATE, UserRole } from './config';
 import Layout from './components/Layout';
-import Dashboard from './components/Dashboard';
-import ProductionPanel from './components/ProductionPanel';
-import TradingPanel from './components/TradingPanel';
-import AccountingPanel from './components/AccountingPanel';
-import AskRiceFlowPanel from './components/AskRiceFlowPanel';
-import CoreFinancePanel from './components/CoreFinancePanel';
-import PaymentsPanel from './components/PaymentsPanel';
-import ReportPanel from './components/ReportPanel';
-import MediaSettingsPanel from './components/MediaSettingsPanel';
-import UserManagementPanel from './components/UserManagementPanel';
 import LandingPage from './components/LandingPage';
 import LoginScreen from './components/LoginScreen';
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const ProductionPanel = lazy(() => import('./components/ProductionPanel'));
+const TradingPanel = lazy(() => import('./components/TradingPanel'));
+const AccountingPanel = lazy(() => import('./components/AccountingPanel'));
+const AskRiceFlowPanel = lazy(() => import('./components/AskRiceFlowPanel'));
+const CoreFinancePanel = lazy(() => import('./components/CoreFinancePanel'));
+const PaymentsPanel = lazy(() => import('./components/PaymentsPanel'));
+const ReportPanel = lazy(() => import('./components/ReportPanel'));
+const MediaSettingsPanel = lazy(() => import('./components/MediaSettingsPanel'));
+const UserManagementPanel = lazy(() => import('./components/UserManagementPanel'));
 
 const TAB_ROLES: Record<string, UserRole[]> = {
   dashboard: ['admin', 'manager', 'operator', 'kasir'],
@@ -43,188 +43,180 @@ function safeRemoveItem(key: string) {
   }
 }
 
+
+type SyncStatus = 'loading' | 'saved' | 'pending' | 'saving' | 'error' | 'conflict' | 'unavailable';
+
+const cleanInitial = () => ({
+  ...INITIAL_STATE,
+  piles: INITIAL_STATE.piles.map(p => ({...p, currentWeight: 0})),
+});
+const validRoles: UserRole[] = ['admin', 'manager', 'operator', 'kasir'];
+function readStorage(key: string) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
 export default function App() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('jwt_token'));
-  const [view, setView] = useState<'landing' | 'login' | 'app'>(() =>
-    localStorage.getItem('jwt_token') ? 'app' : 'landing'
-  );
+  const [token, setToken] = useState<string | null>(() => readStorage('jwt_token'));
+  const [view, setView] = useState<'landing' | 'login' | 'app'>(() => readStorage('jwt_token') ? 'app' : 'landing');
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('rf_dark') === 'true');
-  const [userRole, setUserRole] = useState<UserRole>(
-    () => (localStorage.getItem('rf_role') as UserRole) || 'operator'
-  );
-  const [username, setUsername] = useState(() => localStorage.getItem('rf_username') || 'User');
-  const [state, setState] = useState(() => {
-    try {
-      const saved = localStorage.getItem('riceflow_v10');
-      return saved ? JSON.parse(saved) : INITIAL_STATE;
-    } catch {
-      return INITIAL_STATE;
-    }
+  const [darkMode, setDarkMode] = useState(() => {
+    const saved = readStorage('rf_dark');
+    return saved === null ? window.matchMedia('(prefers-color-scheme: dark)').matches : saved === 'true';
   });
-  const [hasLoadedCloud, setHasLoadedCloud] = useState(false);
+  const [userRole, setUserRole] = useState<UserRole>('operator');
+  const [username, setUsername] = useState('User');
+  const [state, setState] = useState<any>(cleanInitial);
+  const [ready, setReady] = useState(false);
+  const [status, setStatus] = useState<SyncStatus>('loading');
+  const [loadVersion, setLoadVersion] = useState(0);
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
-  const syncTimeoutRef = useRef<number | null>(null);
+  const revision = useRef<string | null>(null);
+  const saved = useRef<any>(null);
+  const session = useRef(0);
+  const inFlight = useRef(false);
+  const controller = useRef<AbortController | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const handleLogout = useCallback(() => {
-    if (syncTimeoutRef.current) {
-      window.clearTimeout(syncTimeoutRef.current);
-      syncTimeoutRef.current = null;
-    }
-    safeRemoveItem('jwt_token');
-    safeRemoveItem('rf_role');
-    safeRemoveItem('rf_username');
-    safeRemoveItem('riceflow_v10');
-    setToken(null);
-    setHasLoadedCloud(false);
-    setPendingPaymentsCount(0);
-    setState(INITIAL_STATE);
-    setActiveTab('dashboard');
-    setView('landing');
+    session.current++;
+    controller.current?.abort();
+    inFlight.current = false;
+    ['jwt_token','rf_role','rf_username','riceflow_v10'].forEach(safeRemoveItem);
+    setToken(null); setReady(false); setStatus('loading'); setPendingPaymentsCount(0);
+    revision.current = null; saved.current = null;
+    setState(cleanInitial()); setActiveTab('dashboard'); setView('landing');
   }, []);
 
-  // Fetch authoritative user identity & cloud state when authenticated
+  // Never render or edit an authenticated snapshot before identity and state both load.
   useEffect(() => {
     if (!token) return;
-    let cancelled = false;
+    const request = new AbortController();
+    const current = ++session.current;
+    setReady(false); setStatus('loading');
+    safeRemoveItem('riceflow_v10');
     const headers = { Authorization: `Bearer ${token}` };
-
+    const isCurrent = () => !request.signal.aborted && session.current === current;
     (async () => {
       try {
         const [meRes, stateRes] = await Promise.all([
-          fetch(`${API_BASE}/api/auth/me`, { headers }),
-          fetch(`${API_BASE}/api/state`, { headers }),
+          fetch(`${API_BASE}/api/auth/me`, { headers, signal: request.signal }),
+          fetch(`${API_BASE}/api/state`, { headers, signal: request.signal }),
         ]);
-
-        if (cancelled) return;
-        if (meRes.status === 401 || stateRes.status === 401) {
-          handleLogout();
-          return;
-        }
-
-        const me = meRes.ok ? await meRes.json().catch(() => null) : null;
-        let resolvedRole: UserRole = (localStorage.getItem('rf_role') as UserRole) || 'operator';
-        if (me?.role) {
-          resolvedRole = String(me.role).toLowerCase() as UserRole;
-          setUserRole(resolvedRole);
-          safeSetItem('rf_role', resolvedRole);
-        }
-        if (me?.username) {
-          setUsername(me.username);
-          safeSetItem('rf_username', me.username);
-        }
-
-        // Only unlock cloud POST sync when GET /api/state genuinely succeeded
-        if (stateRes.ok) {
-          const cloudState = await stateRes.json().catch(() => null);
-          if (!cancelled && cloudState && typeof cloudState === 'object') {
-            setState(cloudState);
-          }
-          if (!cancelled) {
-            setHasLoadedCloud(true);
-          }
-        }
-
-        // Skip pending payments query for operator role (restricted to admin/manager/kasir)
-        if (!cancelled && resolvedRole !== 'operator') {
-          fetch(`${API_BASE}/api/finance/payments/pending`, { headers })
-            .then((res) => (res.ok ? res.json() : []))
-            .then((pending) => {
-              if (!cancelled && Array.isArray(pending)) {
-                setPendingPaymentsCount(pending.length);
-              }
-            })
+        if (!isCurrent()) return;
+        if (meRes.status === 401 || stateRes.status === 401) return handleLogout();
+        if (!meRes.ok || !stateRes.ok) throw new Error('Cloud load failed');
+        const me = await meRes.json();
+        const cloudState = await stateRes.json();
+        if (!isCurrent()) return;
+        if (!validRoles.includes(me.role)) throw new Error('Invalid role');
+        if (cloudState !== null && (typeof cloudState !== 'object' || Array.isArray(cloudState))) throw new Error('Invalid state');
+        const next = cloudState === null ? cleanInitial() : {...cleanInitial(), ...cloudState};
+        if (['piles','inventory','productionBook','purchaseBook','salesBook','expenseBook','journal'].some(k => !Array.isArray(next[k]))) throw new Error('Invalid state arrays');
+        const rev = stateRes.headers.get('X-RiceFlow-Revision');
+        revision.current = rev;
+        saved.current = next; setState(next);
+        setUserRole(me.role); setUsername(me.username);
+        safeSetItem('rf_role', me.role); safeSetItem('rf_username', me.username);
+        // Without revision support, refuse edits instead of allowing unsafe blind writes.
+        setReady(Boolean(rev)); setStatus(rev ? 'saved' : 'unavailable');
+        if (me.role !== 'operator') {
+          fetch(`${API_BASE}/api/finance/payments/pending`, { headers, signal: request.signal })
+            .then(res => res.ok ? res.json() : [])
+            .then(rows => { if (isCurrent()) setPendingPaymentsCount(Array.isArray(rows) ? rows.length : 0); })
             .catch(() => {});
-        } else if (!cancelled) {
-          setPendingPaymentsCount(0);
         }
-      } catch {
-        // Transient network error: keep hasLoadedCloud=false so stale local state cannot overwrite cloud
-      }
+      } catch { if (isCurrent()) setStatus('error'); }
     })();
+    return () => request.abort();
+  }, [token, loadVersion, handleLogout]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [token, handleLogout]);
-
-  // Persist local cache & debounce cloud sync
+  // Save only changed snapshots, serialize requests, and stop on conflicts.
   useEffect(() => {
-    safeSetItem('riceflow_v10', JSON.stringify(state));
-    if (!token || !hasLoadedCloud) return;
+    if (!ready || !token || state === saved.current || inFlight.current || status === 'error' || status === 'conflict' || status === 'unavailable') return;
+    if (status !== 'pending') { setStatus('pending'); return; }
+    const timeout = window.setTimeout(async () => {
+      if (!revision.current || inFlight.current) return;
+      const current = session.current;
+      const snapshot = state;
+      const request = new AbortController();
+      controller.current = request;
+      inFlight.current = true; setStatus('saving');
+      try {
+        const response = await fetch(`${API_BASE}/api/state`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-RiceFlow-Revision': revision.current },
+          body: JSON.stringify(snapshot), signal: request.signal,
+        });
+        if (session.current !== current) return;
+        if (response.status === 401) return handleLogout();
+        if (response.status === 409 || response.status === 428) { setStatus('conflict'); return; }
+        const nextRev = response.headers.get('X-RiceFlow-Revision');
+        if (!response.ok || !nextRev) throw new Error('Save failed');
+        revision.current = nextRev; saved.current = snapshot;
+        setStatus(stateRef.current === snapshot ? 'saved' : 'pending');
+      } catch { if (session.current === current) setStatus('error'); }
+      finally { if (session.current === current) { inFlight.current = false; controller.current = null; } }
+    }, 450);
+    return () => window.clearTimeout(timeout);
+  }, [state, ready, token, status, handleLogout]);
 
-    if (syncTimeoutRef.current) {
-      window.clearTimeout(syncTimeoutRef.current);
-    }
-    syncTimeoutRef.current = window.setTimeout(() => {
-      fetch(`${API_BASE}/api/state`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(state),
-      })
-        .then((res) => {
-          if (res.status === 401) {
-            handleLogout();
-          }
-        })
-        .catch((err) => console.error('Failed to sync state:', err));
-    }, 500);
-
-    return () => {
-      if (syncTimeoutRef.current) {
-        window.clearTimeout(syncTimeoutRef.current);
-      }
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (ready && stateRef.current !== saved.current) { event.preventDefault(); event.returnValue = ''; }
     };
-  }, [state, token, hasLoadedCloud, handleLogout]);
-
+    window.addEventListener('beforeunload', guard);
+    return () => window.removeEventListener('beforeunload', guard);
+  }, [ready]);
   useEffect(() => {
     safeSetItem('rf_dark', String(darkMode));
     document.documentElement.classList.toggle('dark', view === 'app' && darkMode);
   }, [darkMode, view]);
 
+  const refresh = useCallback(() => {
+    if (inFlight.current) return;
+    if (ready && stateRef.current !== saved.current && !window.confirm('Perubahan lokal belum tersimpan. Muat ulang dan buang perubahan ini?')) return;
+    setLoadVersion(v => v + 1);
+  }, [ready]);
+
+  const navigate = useCallback((tab: string) => {
+    setActiveTab((TAB_ROLES[tab] || []).includes(userRole) ? tab : 'dashboard');
+  }, [userRole]);
+
   const handleLoginSuccess = (t: string, role: UserRole, user: string) => {
-    safeRemoveItem('riceflow_v10');
-    setHasLoadedCloud(false);
-    setPendingPaymentsCount(0);
-    setState(INITIAL_STATE);
-    setActiveTab('dashboard');
-    setToken(t);
-    setUserRole(role);
-    setUsername(user);
-    setView('app');
+    setReady(false); setStatus('loading'); setState(cleanInitial());
+    setActiveTab('dashboard'); setToken(t); setUserRole(role); setUsername(user); setView('app');
   };
-
   if (view === 'landing') return <LandingPage onGetStarted={() => setView('login')} />;
-  if (view === 'login')
-    return <LoginScreen onLogin={handleLoginSuccess} onBack={() => setView('landing')} />;
+  if (view === 'login') return <LoginScreen onLogin={handleLoginSuccess} onBack={() => setView('landing')} />;
 
-  const canAccessTab = (tabId: string) => (TAB_ROLES[tabId] || []).includes(userRole);
+  if (!ready) return (
+    <div className="rf-loading-shell" role="status">
+      <div className="rf-card rf-loading-card">
+        <h1>RiceFlow Enterprise</h1>
+        <p>{status === 'loading' ? 'Memuat data perusahaan…' : status === 'unavailable' ? 'Versi server belum kompatibel. Hubungi administrator.' : 'Cloud tidak dapat diakses. Data belum dimuat.'}</p>
+        {status !== 'loading' && <button className="rf-primary" onClick={refresh}>Coba lagi</button>}
+        <button className="rf-secondary" onClick={handleLogout}>Keluar</button>
+      </div>
+    </div>
+  );
+
+  const canAccessTab = (tab: string) => (TAB_ROLES[tab] || []).includes(userRole);
   const effectiveTab = canAccessTab(activeTab) ? activeTab : 'dashboard';
-
-  const totalGabahKg = Array.isArray(state?.piles)
-    ? state.piles.reduce((acc: number, p: any) => acc + (Number(p?.currentWeight) || 0), 0)
-    : 0;
-
+  const totalGabahKg = Array.isArray(state?.piles) ? state.piles.reduce((acc: number, p: any) => acc + (Number(p?.currentWeight) || 0), 0) : 0;
+  const locked = status === 'conflict';
   return (
-    <Layout
-      activeTab={effectiveTab}
-      setActiveTab={(tab) => setActiveTab(canAccessTab(tab) ? tab : 'dashboard')}
-      darkMode={darkMode}
-      setDarkMode={setDarkMode}
-      userRole={userRole}
-      username={username}
-      onLogout={handleLogout}
-      totalGabahKg={totalGabahKg}
-      maxCapacityKg={100000}
-      pendingPaymentsCount={pendingPaymentsCount}
-    >
-      {effectiveTab === 'dashboard' && (
+    <Layout activeTab={effectiveTab} setActiveTab={navigate} darkMode={darkMode} setDarkMode={setDarkMode}
+      userRole={userRole} username={username} totalGabahKg={totalGabahKg} maxCapacityKg={100000}
+      pendingPaymentsCount={pendingPaymentsCount} syncStatus={status}
+      onRefresh={refresh} onRetry={() => setStatus('pending')}
+      onLogout={() => { if (stateRef.current === saved.current || window.confirm('Keluar sebelum perubahan tersimpan?')) handleLogout(); }}>
+      {locked ? <div className="rf-card rf-conflict" role="alert"><h2>Data berubah di perangkat lain</h2><p>Perubahan lokal dipertahankan untuk mencegah penimpaan. Muat ulang data sebelum melanjutkan; tinjau transaksi yang sudah dibuat di modul keuangan.</p><button className="rf-primary" onClick={refresh}>Muat ulang data</button></div> :
+      <Suspense fallback={<div className="rf-card rf-loading-card" role="status">Memuat modul…</div>}>
+            {effectiveTab === 'dashboard' && (
         <Dashboard
           state={state}
-          onNavigate={(tab) => setActiveTab(canAccessTab(tab) ? tab : 'dashboard')}
+          onNavigate={navigate}
           userRole={userRole}
           username={username}
         />
@@ -244,6 +236,8 @@ export default function App() {
         <MediaSettingsPanel mode="page" isAuthenticated={Boolean(token)} />
       )}
       {effectiveTab === 'users' && canAccessTab('users') && <UserManagementPanel />}
+
+      </Suspense>}
     </Layout>
   );
 }

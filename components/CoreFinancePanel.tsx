@@ -374,37 +374,37 @@ export default function CoreFinancePanel() {
           {/* 3-Card KPI Strip */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="rounded-lg border border-brand-200 dark:border-brand-800 bg-brand-50 dark:bg-brand-900/30 p-5 space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-brand-800 dark:text-brand-300">
+              <p className="text-xs font-bold uppercase tracking-wider text-brand-800 dark:text-brand-300">
                 TOTAL PENDAPATAN
               </p>
               <p className="text-heading-1 font-bold font-mono tabular-nums text-brand-700 dark:text-brand-300">
                 Rp {totalPendapatan.toLocaleString('id-ID')}
               </p>
-              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-brand-900/60 border border-brand-200 dark:border-brand-700 text-[11px] font-semibold text-brand-700 dark:text-brand-300">
+              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-brand-900/60 border border-brand-200 dark:border-brand-700 text-xs font-semibold text-brand-700 dark:text-brand-300">
                 {sales.length} Transaksi Penjualan
               </span>
             </div>
 
             <div className="rounded-lg border border-warning-300 dark:border-warning-800 bg-warning-50 dark:bg-warning-900/30 p-5 space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-warning-800 dark:text-warning-300">
+              <p className="text-xs font-bold uppercase tracking-wider text-warning-800 dark:text-warning-300">
                 HARGA POKOK PENJUALAN (HPP)
               </p>
               <p className="text-heading-1 font-bold font-mono tabular-nums text-warning-700 dark:text-warning-300">
                 Rp {totalHPP.toLocaleString('id-ID')}
               </p>
-              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-warning-900/60 border border-warning-300 dark:border-warning-700 text-[11px] font-semibold text-warning-800 dark:text-warning-300">
+              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-warning-900/60 border border-warning-300 dark:border-warning-700 text-xs font-semibold text-warning-800 dark:text-warning-300">
                 Pembelian + Kuli/Truk/Utilitas
               </span>
             </div>
 
             <div className="rounded-lg bg-brand-900 text-white p-5 space-y-2 shadow-sm">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-brand-200">
+              <p className="text-xs font-bold uppercase tracking-wider text-brand-200">
                 LABA BERSIH SEBELUM PAJAK
               </p>
               <p className="text-heading-1 font-bold font-mono tabular-nums text-white">
                 Rp {labaBersih.toLocaleString('id-ID')}
               </p>
-              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-brand-800 border border-brand-700 text-[11px] font-semibold text-brand-200">
+              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-brand-800 border border-brand-700 text-xs font-semibold text-brand-200">
                 Margin Bersih {marginPct}%
               </span>
             </div>
@@ -418,7 +418,7 @@ export default function CoreFinancePanel() {
                   <Lucide.Calculator className="w-5 h-5 text-brand-600" />
                   Rincian Laba Rugi (Format SAK / CoreTax)
                 </h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-neutral-100 dark:bg-slate-800 text-[11px] font-semibold text-subtext-color dark:text-slate-300">
+                <span className="px-2.5 py-0.5 rounded-full bg-neutral-100 dark:bg-slate-800 text-xs font-semibold text-subtext-color dark:text-slate-300">
                   Periode Berjalan
                 </span>
               </div>
@@ -539,7 +539,7 @@ export default function CoreFinancePanel() {
                     <span className="text-caption-bold text-slate-700 dark:text-slate-300">
                       Pembelian Belum Lunas (DP)
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300 text-[11px] font-bold font-mono tabular-nums">
+                    <span className="px-2.5 py-0.5 rounded-full bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300 text-xs font-bold font-mono tabular-nums">
                       {pendingPurchasesCount}
                     </span>
                   </div>
@@ -547,7 +547,7 @@ export default function CoreFinancePanel() {
                     <span className="text-caption-bold text-slate-700 dark:text-slate-300">
                       Piutang Penjualan Aktif
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 text-[11px] font-bold font-mono tabular-nums">
+                    <span className="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 text-xs font-bold font-mono tabular-nums">
                       {pendingSalesCount}
                     </span>
                   </div>
@@ -555,7 +555,7 @@ export default function CoreFinancePanel() {
                     <span className="text-caption-bold text-slate-700 dark:text-slate-300">
                       Entri Biaya Operasional
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-neutral-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-bold font-mono tabular-nums">
+                    <span className="px-2.5 py-0.5 rounded-full bg-neutral-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold font-mono tabular-nums">
                       {expenses.length}
                     </span>
                   </div>
@@ -704,7 +704,7 @@ export default function CoreFinancePanel() {
               </span>
             </div>
             <table className="w-full text-body text-left">
-              <thead className="bg-neutral-50 dark:bg-slate-800/60 text-subtext-color dark:text-slate-400 font-bold text-[11px] uppercase tracking-wider border-b border-neutral-border dark:border-slate-800">
+              <thead className="bg-neutral-50 dark:bg-slate-800/60 text-subtext-color dark:text-slate-400 font-bold text-xs uppercase tracking-wider border-b border-neutral-border dark:border-slate-800">
                 <tr>
                   <th className="px-5 py-3">Tanggal</th>
                   <th className="px-5 py-3">Supplier</th>
@@ -744,7 +744,7 @@ export default function CoreFinancePanel() {
                       </td>
                       <td className="px-5 py-3.5">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                          className={`px-2.5 py-0.5 rounded-full border text-xs font-bold ${
                             p.payment_status === 'Lunas'
                               ? 'bg-success-50 border-success-200 text-success-700 dark:bg-success-900/30 dark:border-success-800 dark:text-success-300'
                               : 'bg-warning-50 border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300'
@@ -891,7 +891,7 @@ export default function CoreFinancePanel() {
               </span>
             </div>
             <table className="w-full text-body text-left">
-              <thead className="bg-neutral-50 dark:bg-slate-800/60 text-subtext-color dark:text-slate-400 font-bold text-[11px] uppercase tracking-wider border-b border-neutral-border dark:border-slate-800">
+              <thead className="bg-neutral-50 dark:bg-slate-800/60 text-subtext-color dark:text-slate-400 font-bold text-xs uppercase tracking-wider border-b border-neutral-border dark:border-slate-800">
                 <tr>
                   <th className="px-5 py-3">Tanggal</th>
                   <th className="px-5 py-3">Customer</th>
@@ -931,7 +931,7 @@ export default function CoreFinancePanel() {
                       </td>
                       <td className="px-5 py-3.5">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                          className={`px-2.5 py-0.5 rounded-full border text-xs font-bold ${
                             s.payment_status === 'Lunas'
                               ? 'bg-success-50 border-success-200 text-success-700 dark:bg-success-900/30 dark:border-success-800 dark:text-success-300'
                               : 'bg-warning-50 border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-800 dark:text-warning-300'
@@ -1049,7 +1049,7 @@ export default function CoreFinancePanel() {
               </span>
             </div>
             <table className="w-full text-body text-left">
-              <thead className="bg-neutral-50 dark:bg-slate-800/60 text-subtext-color dark:text-slate-400 font-bold text-[11px] uppercase tracking-wider border-b border-neutral-border dark:border-slate-800">
+              <thead className="bg-neutral-50 dark:bg-slate-800/60 text-subtext-color dark:text-slate-400 font-bold text-xs uppercase tracking-wider border-b border-neutral-border dark:border-slate-800">
                 <tr>
                   <th className="px-5 py-3">Tanggal</th>
                   <th className="px-5 py-3">Kategori</th>
