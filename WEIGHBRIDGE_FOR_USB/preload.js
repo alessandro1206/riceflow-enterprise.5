@@ -13,7 +13,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   'get-snapshot',
   'start-live-feed',
   'stop-live-feed',
-  'run-local-ai',
+  'run-local-ai', 'confirm-plate',
 ]);
 
 function subscribe(channel, callback) {
@@ -48,6 +48,7 @@ const electronAPI = {
   getSnapshot: (ip, port) => invokeChannel('get-snapshot', ip, port),
   startLiveFeed: (ip) => invokeChannel('start-live-feed', ip),
   stopLiveFeed: () => invokeChannel('stop-live-feed'),
+  confirmPlate: (payload) => invokeChannel('confirm-plate', payload),
   runLocalAI: (payload) => invokeChannel('run-local-ai', payload),
 };
 

@@ -16,11 +16,11 @@
       <div class="brand">
         <img src="./weighbridge_icon.png" alt="PP Bumi Mas Weighbridge" class="brand-logo" />
         <div>
-          <h1>PP Bumi Mas — Weighbridge</h1>
-          <p class="subtitle">CAS 200i RS-232 • Dahua IP Camera • Gemini ALPR Cloud Sync</p>
+          <h1>RiceFlow · Jembatan timbang</h1>
+          <p class="subtitle">PP Bumi Mas   /   Penerimaan kendaraan</p>
         </div>
       </div>
-      <div class="status-pills">
+      <div class="status-pills"><button class="btn btn-outline" id="new-record">Kendaraan baru</button>
         <span id="electron-badge" class="pill pill-muted">Mode Browser</span>
         <span id="scale-conn-badge" class="pill pill-warn">Timbangan: Menunggu</span>
       </div>
@@ -30,7 +30,7 @@
       <!-- Left Column: Scale + Weighing Form -->
       <section class="card scale-card">
         <div class="card-header">
-          <h2>Timbangan RS-232 (CAS 200i)</h2>
+          <h2>Timbangan CAS 200i</h2>
           <button id="btn-retry-scale" type="button" class="btn btn-outline">Hubungkan Ulang</button>
         </div>
 
@@ -67,29 +67,19 @@
         </div>
 
         <div class="alpr-result-box">
-          <div class="alpr-row">
-            <div>
-              <span class="label-sm">Nomor Plat Terdeteksi (ALPR)</span>
-              <div id="alpr-plate" class="plate-readout">—</div>
-            </div>
-            <div class="alpr-actions">
-              <button id="btn-run-ai" type="button" class="btn btn-gold" disabled>
-                Scan Plat &amp; Kirim Cloud
-              </button>
-            </div>
-          </div>
-          <div id="alpr-status" class="status-line">
-            Ambil snapshot kamera terlebih dahulu untuk menjalankan Gemini ALPR.
-          </div>
+          <label for="alpr-plate">Nomor plat kendaraan</label>
+          <input id="alpr-plate" class="plate-readout" placeholder="Ketik atau pindai" maxlength="13" spellcheck="false" autocomplete="off">
+          <div id="alpr-status" class="status-line" role="status">Ambil foto untuk memindai atau masukkan plat secara manual.</div>
+          <button type="button" id="confirm" class="btn btn-primary" disabled>Periksa &amp; kirim ke ERP</button>
         </div>
       </section>
 
       <!-- Right Column: Camera Live Feed & Snapshot -->
       <section class="card camera-card">
         <div class="card-header">
-          <h2>Kamera Jembatan Timbang</h2>
+          <h2>Kamera Dahua</h2>
           <div class="btn-group">
-            <button id="btn-snapshot" type="button" class="btn btn-primary">Ambil Snapshot</button>
+            <button id="btn-snapshot" type="button" class="btn btn-primary">Ambil foto</button>
             <button id="btn-live-toggle" type="button" class="btn btn-outline">Mulai Live Feed</button>
           </div>
         </div>
@@ -104,7 +94,7 @@
             <input id="input-cam-port" type="number" min="1" max="65535" value="80" />
           </div>
           <div class="field-group file-field">
-            <label for="input-local-photo">Atau Uji Foto Lokal</label>
+            <label for="input-local-photo">Uji foto lokal</label>
             <input id="input-local-photo" type="file" accept="image/jpeg,image/png,image/webp" />
           </div>
         </div>
@@ -120,8 +110,11 @@
           </div>
         </div>
 
+        <canvas id="crop" class="hidden" aria-label="Seret untuk memilih area plat"></canvas>
+        <div class="tools"><span id="source" role="status">Belum ada foto</span><button class="btn btn-outline" id="reset" disabled>Foto penuh</button><button id="btn-run-ai" class="btn btn-primary" disabled>Pindai plat</button></div>
+        <p class="note">Seret pada foto untuk memilih satu plat. Saat dipindai, gambar yang dipilih dikirim ke Gemini.</p>
         <details class="auth-panel">
-          <summary>Pengaturan Kredensial Kamera (Opsional — Default dari file .env)</summary>
+          <summary>Akses kamera</summary>
           <p class="auth-note">
             Secara default aplikasi memakai <code>CAMERA_USER</code> dan <code>CAMERA_PASS</code>
             dari file <code>.env</code> lokal. Isi kolom di bawah hanya jika ingin menimpa
@@ -153,7 +146,7 @@
       <!-- Bottom Full Width: Diagnostic Console -->
       <section class="card log-card">
         <div class="card-header">
-          <h2>Konsol Diagnostik Langsung</h2>
+          <h2>Riwayat perangkat</h2>
           <button id="btn-clear-logs" type="button" class="btn btn-outline btn-sm">Bersihkan Log</button>
         </div>
         <ul id="diagnostic-log-list" class="log-list" aria-live="polite"></ul>

@@ -86,7 +86,7 @@
   }
 
   function syncAiButtonState() {
-    els.btnRunAi.disabled = !api || state.aiBusy || !state.currentSnapshotDataUrl;
+    controls();
   }
 
   function initElectronBridge() {
@@ -97,7 +97,7 @@
       return;
     }
 
-    setPill(els.electronBadge, 'Electron IPC Aktif', 'ok');
+    setPill(els.electronBadge, 'Desktop', 'ok');
     appendLog('Aplikasi Weighbridge siap. Kredensial kamera default diambil dari .env.');
 
     unsubscribers.push(
@@ -140,6 +140,7 @@
       api.on('live-feed-stopped', () => {
         setLiveFeedUi(false);
         if (!state.currentSnapshotDataUrl) {
+          source.textContent='Video berhenti';
           clearPreviewImage();
         }
         appendLog('RTSP live feed dihentikan.');
@@ -196,133 +197,114 @@
     appendLog(`Kredensial sesi kamera dikirim untuk user "${user}".`);
   });
 
-  els.btnSnapshot.addEventListener('click', async () => {
-    if (!api) return;
-    const ip = els.inputCamIp.value.trim();
-    const port = Number(els.inputCamPort.value || 80);
-    if (!ip) {
-      appendLog('Masukkan IP/Host kamera LAN terlebih dahulu.');
-      els.inputCamIp.focus();
-      return;
+  const $=id=>document.getElementById(id);
+  const canvas=$('crop'),ctx=canvas.getContext('2d'),source=$('source'),status=els.alprStatus,plate=els.alprPlate;
+  let photo=null,box=null,origin=null,local=false,sent=false;
+  function controls(){
+    const busy=state.aiBusy;
+    $('new-record').disabled=busy;
+    for(const el of [els.btnSnapshot,els.btnLiveToggle,els.inputLocalPhoto,plate,els.inputGross,els.inputTare,els.inputNet,els.btnUseGross,els.btnUseTare])el.disabled=busy;
+    $('reset').disabled=busy||!box||sent;
+    if(sent)plate.disabled=true;
+    els.btnRunAi.disabled=!api||busy||!photo||sent;
+    $('confirm').disabled=!api||busy||!plate.value.trim()||local||sent||state.liveFeedActive;
+  }
+  function resetFrame(){
+    photo=null;box=null;origin=null;local=false;sent=false;plate.value='';
+    state.currentSnapshotDataUrl='';canvas.classList.add('hidden');canvas.width=1;
+    clearPreviewImage();source.textContent='Belum ada foto';status.textContent='Ambil foto atau ketik plat.';controls();
+  }
+  function draw(){
+    if(!photo)return;
+    const w=photo.naturalWidth,h=photo.naturalHeight;
+    ctx.drawImage(photo,0,0);
+    if(box){
+      const {x,y,width,height}=box;
+      ctx.fillStyle='rgba(4,20,16,.65)';ctx.fillRect(0,0,w,h);
+      ctx.drawImage(photo,x,y,width,height,x,y,width,height);
+      ctx.strokeStyle='#64ffc2';ctx.lineWidth=Math.max(2,w/380);ctx.strokeRect(x,y,width,height);
     }
-
-    els.btnSnapshot.disabled = true;
-    try {
-      const dataUrl = await api.getSnapshot(ip, port);
-      if (dataUrl) {
-        state.currentSnapshotDataUrl = dataUrl;
-        if (state.liveFeedActive) {
-          await api.stopLiveFeed();
-          setLiveFeedUi(false);
-        }
-        showPreviewImage(dataUrl);
-        els.alprStatus.textContent = 'Snapshot siap dipindai dengan Gemini AI ALPR.';
-        syncAiButtonState();
-      }
-    } catch (err) {
-      appendLog(`Gagal mengambil snapshot: ${err.message}`);
-      els.alprStatus.textContent = `Gagal snapshot: ${err.message}`;
-    } finally {
-      els.btnSnapshot.disabled = false;
-    }
+    source.textContent=(local?'Uji lokal':'Foto kamera')+' · '+(box?box.width+' × '+box.height:w+' × '+h)+' px';
+    controls();
+  }
+  function point(e){
+    const r=canvas.getBoundingClientRect();
+    return [Math.max(0,Math.min(canvas.width,Math.round((e.clientX-r.left)*canvas.width/r.width))),Math.max(0,Math.min(canvas.height,Math.round((e.clientY-r.top)*canvas.height/r.height)))];
+  }
+  canvas.onpointerdown=e=>{if(!photo||state.aiBusy||sent)return;origin=point(e);canvas.setPointerCapture(e.pointerId)};
+  canvas.onpointermove=e=>{
+    if(!origin)return;
+    const [x,y]=point(e),[a,b]=origin;
+    if(Math.abs(x-a)<16||Math.abs(y-b)<8)return;
+    box={x:Math.min(x,a),y:Math.min(y,b),width:Math.abs(x-a),height:Math.abs(y-b)};
+    plate.value='';status.textContent='Periksa area plat lalu pindai.';draw();
+  };
+  canvas.onpointerup=canvas.onpointercancel=()=>{origin=null};
+  $('reset').onclick=()=>{box=null;plate.value='';draw()};
+  async function task(fn){
+    if(state.aiBusy)return;
+    state.aiBusy=true;controls();
+    try{await fn()}catch(e){status.textContent=e.message;appendLog(e.message)}
+    finally{state.aiBusy=false;controls()}
+  }
+  async function stop(){
+    if(state.liveFeedActive){await api.stopLiveFeed();setLiveFeedUi(false)}
+  }
+  async function loadFrame(url,isLocal){
+    const img=new Image();img.src=url;
+    try{await img.decode()}catch{throw Error('Foto tidak dapat dibaca. Periksa format dan ambil ulang.')}
+    if(!img.naturalWidth||img.naturalWidth*img.naturalHeight>16000000)throw Error('Resolusi tidak didukung. Gunakan foto hingga 16 MP.');
+    photo=img;local=isLocal;state.currentSnapshotDataUrl=url;
+    canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+    $('camera-placeholder').classList.add('hidden');canvas.classList.remove('hidden');draw();
+    status.textContent=local?'Mode uji foto. Pengiriman ERP dinonaktifkan.':'Foto siap. Pilih area plat atau pindai foto penuh.';
+  }
+  els.btnSnapshot.onclick=()=>task(async()=>{
+    if(!api)throw Error('Kamera memerlukan aplikasi desktop.');
+    const ip=els.inputCamIp.value.trim();if(!ip)throw Error('Masukkan alamat kamera.');
+    await stop();resetFrame();status.textContent='Mengambil foto Dahua…';
+    await loadFrame(await api.getSnapshot(ip,Number(els.inputCamPort.value||80)),false);
   });
-
-  els.btnLiveToggle.addEventListener('click', async () => {
-    if (!api) return;
-    if (state.liveFeedActive) {
-      await api.stopLiveFeed();
-      setLiveFeedUi(false);
-      if (state.currentSnapshotDataUrl) {
-        showPreviewImage(state.currentSnapshotDataUrl);
-      } else {
-        clearPreviewImage();
-      }
-      return;
-    }
-
-    const ip = els.inputCamIp.value.trim();
-    if (!ip) {
-      appendLog('Masukkan IP/Host kamera LAN terlebih dahulu untuk memulai live feed.');
-      els.inputCamIp.focus();
-      return;
-    }
-
-    els.btnLiveToggle.disabled = true;
-    try {
-      const res = await api.startLiveFeed(ip);
-      if (res && res.success && res.url) {
-        setLiveFeedUi(true);
-        showPreviewImage(`${res.url}?t=${Date.now()}`);
-      } else {
-        appendLog(`Gagal memulai live feed: ${(res && res.error) || 'Unknown error'}`);
-      }
-    } catch (err) {
-      appendLog(`Error start live feed: ${err.message}`);
-    } finally {
-      els.btnLiveToggle.disabled = false;
-    }
+  els.btnLiveToggle.onclick=()=>task(async()=>{
+    if(!api)throw Error('Gunakan aplikasi desktop.');
+    if(state.liveFeedActive){await stop();resetFrame();return}
+    const ip=els.inputCamIp.value.trim();if(!ip)throw Error('Masukkan alamat kamera.');
+    resetFrame();const r=await api.startLiveFeed(ip);
+    if(!r?.success||!r.url)throw Error(r?.error||'Video tidak tersedia.');
+    setLiveFeedUi(true);showPreviewImage(r.url+'?t='+Date.now());source.textContent='Video langsung';
+    status.textContent='Ambil foto untuk memindai kendaraan yang terlihat.';
   });
-
-  els.inputLocalPhoto.addEventListener('change', (event) => {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        state.currentSnapshotDataUrl = reader.result;
-        showPreviewImage(reader.result);
-        els.alprStatus.textContent = `Foto lokal dimuat (${file.name}). Siap untuk scan ALPR.`;
-        appendLog(`Foto lokal dimuat: ${file.name}`);
-        syncAiButtonState();
-      }
-    };
-    reader.readAsDataURL(file);
+  els.inputLocalPhoto.onchange=()=>task(async()=>{
+    const file=els.inputLocalPhoto.files[0];if(!file)return;
+    els.inputLocalPhoto.value='';await stop();resetFrame();
+    if(file.size>10485760||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Gunakan JPEG, PNG atau WebP hingga 10 MB.');
+    const url=URL.createObjectURL(file);
+    try{await loadFrame(url,true)}finally{URL.revokeObjectURL(url)}
   });
-
-  els.btnRunAi.addEventListener('click', async () => {
-    if (!api || !state.currentSnapshotDataUrl || state.aiBusy) return;
-
-    const gross = Number(els.inputGross.value || 0);
-    const tare = Number(els.inputTare.value || 0);
-    const netRaw = els.inputNet.value.trim();
-    const payload = {
-      imageBase64: state.currentSnapshotDataUrl,
-      gross: Number.isFinite(gross) && gross >= 0 ? gross : 0,
-      tare: Number.isFinite(tare) && tare >= 0 ? tare : 0,
-    };
-    if (netRaw !== '') {
-      const netNum = Number(netRaw);
-      if (Number.isFinite(netNum) && netNum >= 0) {
-        payload.net = netNum;
-      }
-    }
-
-    state.aiBusy = true;
-    syncAiButtonState();
-    els.alprStatus.textContent = 'Memindai plat nomor melalui Gemini AI & menyinkronkan ke cloud...';
-
-    try {
-      const result = await api.runLocalAI(payload);
-      if (result && result.success) {
-        els.alprPlate.textContent = result.plate || '—';
-        const syncNote = result.webhookSent
-          ? `Webhook cloud OK (HTTP ${result.webhookStatus}).`
-          : result.webhookError
-          ? `Webhook gagal (${result.webhookError}).`
-          : 'Webhook tidak dikonfigurasi.';
-        els.alprStatus.textContent = `Plat: ${result.plate} | Netto: ${result.weight} KG | ${syncNote}`;
-      } else {
-        els.alprStatus.textContent = `ALPR gagal: ${(result && result.error) || 'Tidak dikenali'}`;
-      }
-    } catch (err) {
-      els.alprStatus.textContent = `Error ALPR: ${err.message}`;
-      appendLog(`Error ALPR: ${err.message}`);
-    } finally {
-      state.aiBusy = false;
-      syncAiButtonState();
-    }
+  plate.oninput=controls;
+  els.btnRunAi.onclick=()=>task(async()=>{
+    if(!photo||!api)return;
+    plate.value='';status.textContent='Membaca plat dengan Gemini…';
+    const {x,y,width,height}=box||{x:0,y:0,width:canvas.width,height:canvas.height};
+    const out=document.createElement('canvas'),scale=Math.min(1,2560/Math.max(width,height));
+    out.width=Math.round(width*scale);out.height=Math.round(height*scale);
+    out.getContext('2d').drawImage(photo,x,y,width,height,0,0,out.width,out.height);
+    const r=await api.runLocalAI({imageBase64:out.toDataURL('image/jpeg',0.96)});
+    if(!r?.success)throw Error(r?.error||'Plat tidak terbaca.');
+    plate.value=r.plate;status.textContent=local?'Uji selesai. Foto lokal tidak dikirim ke ERP.':'Cocokkan plat dengan foto. Koreksi jika perlu sebelum mengirim.';
   });
-
+  $('confirm').onclick=()=>task(async()=>{
+    if(!api||local||sent||state.liveFeedActive)return;
+    const input={plate:plate.value.trim().toUpperCase(),gross:Number(els.inputGross.value),tare:Number(els.inputTare.value),net:els.inputNet.value.trim()};
+    if(!window.confirm('Kirim '+input.plate+' ke ERP? Periksa kembali data timbangan.'))return;
+    const r=await api.confirmPlate(input);
+    if(!r?.webhookSent)throw Error(r?.error||r?.webhookError||'ERP belum dikonfigurasi.');
+    sent=true;status.textContent=r.webhookStatus===202?'Plat diterima. Berat masih tertunda.':'Data diterima ERP.';
+  });
+  $('new-record').onclick=()=>task(async()=>{
+    await stop();resetFrame();els.inputGross.value=els.inputTare.value=els.inputNet.value='';
+  });
+  controls();
   els.btnClearLogs.addEventListener('click', () => {
     els.logList.innerHTML = '';
   });
