@@ -388,7 +388,7 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                 PP Bumi Mas
               </span>
               <span
-                className={`block text-[10px] font-bold uppercase tracking-[0.2em] mt-1 ${
+                className={`block text-xs font-bold uppercase tracking-[0.2em] mt-1 ${
                   scrolled ? 'text-[#B8862E]' : 'text-[#E4BC6E]'
                 }`}
               >
@@ -602,7 +602,7 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                   />
                 </div>
                 <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#B8862E]">
+                  <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#B8862E]">
                     EMBLEM KEASLIAN
                   </p>
                   <h3 className="font-serif text-2xl font-medium text-[#171C19] mt-1">
@@ -733,10 +733,10 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#B8862E]">
+                    <span className="text-xs font-bold uppercase tracking-[0.16em] text-[#B8862E]">
                       {item.code} · {item.grade}
                     </span>
-                    <span className="text-[11px] font-semibold text-[#535A53]">{item.packs}</span>
+                    <span className="text-xs font-semibold text-[#535A53]">{item.packs}</span>
                   </div>
 
                   <div>
@@ -793,7 +793,7 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                   className="py-5 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 items-center"
                 >
                   <div className="md:col-span-3 flex items-center justify-between md:block">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#B8862E] block">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#B8862E] block">
                       {bp.tag}
                     </span>
                     <h4 className="font-serif text-lg font-medium text-[#171C19] mt-0.5">
@@ -899,7 +899,7 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                   className="bg-[#FAF8F3] border border-[#171C19]/10 border-t-2 border-t-[#D4A24C] rounded-b-2xl p-6 flex flex-col justify-between gap-5"
                 >
                   <div className="space-y-2.5">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#0E2F24] block">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#0E2F24] block">
                       {card.badge}
                     </span>
                     <h3 className="font-serif text-xl font-medium text-[#171C19]">{card.dish}</h3>
@@ -932,7 +932,7 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
               {PARTNER_SEGMENTS.map((seg) => (
                 <div key={seg.title} className="border-t-2 border-[#0E2F24] pt-5 space-y-2">
-                  <span className="text-[11px] font-bold tracking-[0.16em] text-[#B8862E]">
+                  <span className="text-xs font-bold tracking-[0.16em] text-[#B8862E]">
                     {seg.tag}
                   </span>
                   <h4 className="font-serif text-xl font-medium text-[#171C19]">{seg.title}</h4>
@@ -1036,7 +1036,7 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
             </div>
 
             <div className="space-y-3">
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#E4BC6E]">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#E4BC6E]">
                 PILIHAN ARMADA PENGIRIMAN
               </p>
               <div className="grid grid-cols-2 gap-2.5">
@@ -1214,7 +1214,7 @@ export default function LandingPage({ onGetStarted }: { onGetStarted: () => void
                 </div>
                 <div>
                   <p className="font-serif text-xl font-medium text-[#FAF8F3]">PP Bumi Mas</p>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#E4BC6E]">
+                  <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#E4BC6E]">
                     Beras Busur • Banyuwangi
                   </p>
                 </div>

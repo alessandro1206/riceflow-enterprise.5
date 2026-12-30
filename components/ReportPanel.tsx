@@ -235,7 +235,7 @@ export default function ReportPanel() {
           ].map((s, i) => (
             <div key={i} className={`${s.bg} p-4 rounded-lg border space-y-1.5`}>
               <div className={`flex items-center justify-between ${s.color}`}>
-                <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">
+                <span className="text-xs font-bold uppercase tracking-wider opacity-90">
                   {s.label}
                 </span>
                 {s.icon}
@@ -252,10 +252,10 @@ export default function ReportPanel() {
           <table className="w-full text-body">
             <thead>
               <tr className="border-b-2 border-neutral-border dark:border-slate-700">
-                <th className="text-left py-3 text-[11px] font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider">
+                <th className="text-left py-3 text-xs font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider">
                   Keterangan
                 </th>
-                <th className="text-right py-3 text-[11px] font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider">
+                <th className="text-right py-3 text-xs font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider">
                   Jumlah (Rp)
                 </th>
               </tr>
@@ -359,7 +359,7 @@ export default function ReportPanel() {
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 print:grid-cols-3">
             <div className="bg-neutral-50 dark:bg-slate-800/50 print:bg-white rounded-md p-4 border border-neutral-border dark:border-slate-700 print:border-neutral-200">
-              <p className="text-[11px] font-bold text-brand-700 dark:text-brand-400 print:text-brand-800 uppercase tracking-wider mb-3">
+              <p className="text-xs font-bold text-brand-700 dark:text-brand-400 print:text-brand-800 uppercase tracking-wider mb-3">
                 Penjualan ({filteredSales.length})
               </p>
               <div className="space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible custom-scrollbar">
@@ -380,7 +380,7 @@ export default function ReportPanel() {
             </div>
 
             <div className="bg-neutral-50 dark:bg-slate-800/50 print:bg-white rounded-md p-4 border border-neutral-border dark:border-slate-700 print:border-neutral-200">
-              <p className="text-[11px] font-bold text-warning-700 dark:text-warning-300 print:text-warning-800 uppercase tracking-wider mb-3">
+              <p className="text-xs font-bold text-warning-700 dark:text-warning-300 print:text-warning-800 uppercase tracking-wider mb-3">
                 Pembelian ({filteredPurchases.length})
               </p>
               <div className="space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible custom-scrollbar">
@@ -401,7 +401,7 @@ export default function ReportPanel() {
             </div>
 
             <div className="bg-neutral-50 dark:bg-slate-800/50 print:bg-white rounded-md p-4 border border-neutral-border dark:border-slate-700 print:border-neutral-200">
-              <p className="text-[11px] font-bold text-error-600 dark:text-error-400 print:text-error-700 uppercase tracking-wider mb-3">
+              <p className="text-xs font-bold text-error-600 dark:text-error-400 print:text-error-700 uppercase tracking-wider mb-3">
                 Biaya ({filteredExpenses.length})
               </p>
               <div className="space-y-2 max-h-48 overflow-y-auto print:max-h-none print:overflow-visible custom-scrollbar">

@@ -65,7 +65,7 @@ export default function AskRiceFlowPanel() {
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-800 border border-brand-700 text-[11px] font-bold text-brand-100">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-800 border border-brand-700 text-xs font-bold text-brand-100">
           <Lucide.Sparkles className="w-3.5 h-3.5 text-warning-300" />
           Live ERP Context
         </span>
@@ -113,7 +113,7 @@ export default function AskRiceFlowPanel() {
                   ) : (
                     <Lucide.User className="w-4 h-4 text-warning-300" />
                   )}
-                  <span className="font-bold text-[11px] uppercase tracking-wider opacity-80">
+                  <span className="font-bold text-xs uppercase tracking-wider opacity-80">
                     {msg.role === 'ai' ? 'RiceFlow AI' : 'Anda'}
                   </span>
                 </div>

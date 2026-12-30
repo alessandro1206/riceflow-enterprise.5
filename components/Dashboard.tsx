@@ -32,6 +32,7 @@ export default function Dashboard({
   const [financeExpenses, setFinanceExpenses] = useState<any[]>([]);
   const [pendingBills, setPendingBills] = useState<any[]>([]);
   const [cloudFinanceLoaded, setCloudFinanceLoaded] = useState(false);
+  const [financeError, setFinanceError] = useState(false);
 
   const piles = Array.isArray(state?.piles) ? state.piles : [];
   const inventory = Array.isArray(state?.inventory) ? state.inventory : [];
@@ -54,17 +55,13 @@ export default function Dashboard({
     const h = getAuthHeaders();
     Promise.all([
       fetch(`${API_BASE}/api/finance/sales`, { headers: h })
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []),
+        .then(r => { if (!r.ok) throw new Error('Finance unavailable'); return r.json(); }),
       fetch(`${API_BASE}/api/finance/purchases`, { headers: h })
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []),
+        .then(r => { if (!r.ok) throw new Error('Finance unavailable'); return r.json(); }),
       fetch(`${API_BASE}/api/finance/expenses`, { headers: h })
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []),
+        .then(r => { if (!r.ok) throw new Error('Finance unavailable'); return r.json(); }),
       fetch(`${API_BASE}/api/finance/payments/pending`, { headers: h })
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []),
+        .then(r => { if (!r.ok) throw new Error('Finance unavailable'); return r.json(); }),
     ])
       .then(([s, p, e, pend]) => {
         if (cancelled) return;
@@ -73,9 +70,10 @@ export default function Dashboard({
         setFinanceExpenses(Array.isArray(e) ? e : []);
         setPendingBills(Array.isArray(pend) ? pend : []);
         setCloudFinanceLoaded(true);
+        setFinanceError(false);
       })
       .catch(() => {
-        // Offline or unauthorized: stay on operational state gracefully
+        if (!cancelled) { setCloudFinanceLoaded(false); setFinanceError(true); }
       });
 
     return () => {
@@ -112,16 +110,13 @@ export default function Dashboard({
     .filter((p) => p.payment_status === 'Lunas')
     .reduce((a, p) => a + (Number(p.total_amount) || 0), 0);
 
-  const activeCashBalance =
-    cloudFinanceLoaded && (financeSales.length > 0 || financePurchases.length > 0)
-      ? paidSales - paidPurchases - totalExpensesAmount
-      : journalKas;
+  const activeCashBalance = paidSales - paidPurchases - totalExpensesAmount;
 
   // Completion ring: paid purchases vs total purchases
   const paidCount = financePurchases.filter((p) => p.payment_status === 'Lunas').length;
   const totalPurchaseCount = financePurchases.length;
   const settlementPct =
-    totalPurchaseCount > 0 ? Math.round((paidCount / totalPurchaseCount) * 100) : 100;
+    totalPurchaseCount > 0 ? Math.round((paidCount / totalPurchaseCount) * 100) : 0;
   const ringR = 22;
   const ringC = 2 * Math.PI * ringR;
   const ringOffset = ringC * (1 - settlementPct / 100);
@@ -130,7 +125,7 @@ export default function Dashboard({
   const maxPileCapacity = 20000;
   const totalMaxCapacity = Math.max(1, piles.length * maxPileCapacity);
   const totalCapPct = Math.min(100, Math.round((totalGabah / totalMaxCapacity) * 100));
-  const filledSegments = Math.max(1, Math.round((totalCapPct / 100) * 12));
+  const filledSegments = Math.max(0, Math.round((totalCapPct / 100) * 12));
 
   // Build Cash Flow chart data by timeframe (real finance rows when present, or clean baseline series)
   const cashFlowSeries = useMemo(() => {
@@ -241,21 +236,11 @@ export default function Dashboard({
       });
     }
 
-    const hasAnyRealValues = labels.some((l) => l.inflow > 0 || l.outflow > 0);
-    if (hasAnyRealValues) return labels;
-
-    // Clean baseline illustration when DB has no finance entries yet (or in LandingPage preview)
-    const sampleIn = [38, 42, 54, 49, 66, 74, 82];
-    const sampleOut = [28, 33, 39, 36, 45, 48, 52];
-    return labels.map((l, idx) => ({
-      ...l,
-      inflow: sampleIn[idx % sampleIn.length] * 1_000_000,
-      outflow: sampleOut[idx % sampleOut.length] * 1_000_000,
-    }));
+    return labels;
   }, [timeframe, financeSales, financePurchases, financeExpenses]);
 
-  const isSampleChart =
-    financeSales.length === 0 && financePurchases.length === 0 && financeExpenses.length === 0;
+  const isSampleChart = !cloudFinanceLoaded;
+  const showFinance = canCoreFinance && cloudFinanceLoaded;
 
   // Merge recent CoreTax + operational transactions into one crisp activity table
   const recentTransactions = useMemo(() => {
@@ -291,7 +276,7 @@ export default function Dashboard({
         amountLabel: `-${fCurrency(Number(p.total_amount) || 0)}`,
       })),
       ...productionBook.slice(-3).map((p: any) => ({
-        id: String(p.id || Math.random()),
+        id: `production-${String(p.id || p.date || '')}`,
         title: `Giling Mixing (${(p.inputs || []).length} Pile)`,
         category: 'Produksi Kilang',
         date: p.date || '-',
@@ -302,7 +287,7 @@ export default function Dashboard({
         amountLabel: `${Number(p.totalOutputWeight || p.totalOutput || 0).toLocaleString('id-ID')} kg`,
       })),
       ...purchaseBook.slice(-2).map((b: any) => ({
-        id: String(b.id || Math.random()),
+        id: `purchase-${String(b.id || b.date || '')}`,
         title: `${b.sup || 'Petani'} • ${b.plate || '-'}`,
         category: `Timbangan Pile ${b.pile || '-'}`,
         date: b.date || '-',
@@ -311,7 +296,7 @@ export default function Dashboard({
         amountLabel: `${Number(b.net || 0).toLocaleString('id-ID')} kg`,
       })),
       ...salesBook.slice(-2).map((s: any) => ({
-        id: String(s.id || Math.random()),
+        id: `sale-${String(s.id || s.date || '')}`,
         title: s.customerName || 'Pengiriman',
         category: `Surat Jalan ${s.id || ''}`,
         date: s.date || '-',
@@ -343,6 +328,7 @@ export default function Dashboard({
 
   return (
     <div className="space-y-6 animate-fade-in">
+      {financeError && <div role="alert" className="rf-sync-alert">Data keuangan belum tersedia. Muat ulang dashboard untuk mencoba lagi.</div>}
       {/* Orbit-Style Greeting Header + Glassy Timeframe Segmented Switch */}
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -386,15 +372,15 @@ export default function Dashboard({
         <div className="lg:col-span-5 rounded-2xl bg-brand-900 text-white p-6 shadow-md border border-brand-800 flex flex-col justify-between gap-5 relative overflow-hidden">
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption font-medium text-brand-200">
-              Saldo Kas &amp; Arus Bersih • {cloudFinanceLoaded ? 'CoreTax Live' : 'Jurnal 11001'}
+              Arus bersih transaksi tercatat
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-brand-800 border border-brand-700 text-[10px] font-bold text-brand-200">
+            <span className="px-2 py-0.5 rounded-full bg-brand-800 border border-brand-700 text-xs font-bold text-brand-200">
               PP Bumi Mas
             </span>
           </div>
 
           <p className="text-3xl sm:text-[32px] font-bold font-mono tabular-nums tracking-tight text-white">
-            {fCurrency(activeCashBalance)}
+            {showFinance ? fCurrency(activeCashBalance) : '—'}
           </p>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -439,10 +425,10 @@ export default function Dashboard({
                 Total Penjualan Beras
               </p>
               <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                {fCurrency(totalSalesAmount)}
+                {showFinance ? fCurrency(totalSalesAmount) : '—'}
               </p>
             </div>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-50 border border-success-200 text-success-700 dark:bg-success-900/30 dark:border-success-800 dark:text-success-300 text-[11px] font-bold">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-50 border border-success-200 text-success-700 dark:bg-success-900/30 dark:border-success-800 dark:text-success-300 text-xs font-bold">
               <Lucide.TrendingUp className="w-3 h-3" />
               {financeSales.length || salesBook.length} Tx
             </span>
@@ -469,7 +455,7 @@ export default function Dashboard({
                 </AreaChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full rounded-lg border border-dashed border-neutral-200 dark:border-slate-800 bg-neutral-50/70 dark:bg-slate-800/40 flex items-center justify-center px-3 text-center text-[11px] text-subtext-color dark:text-slate-400">
+              <div className="h-full rounded-lg border border-dashed border-neutral-200 dark:border-slate-800 bg-neutral-50/70 dark:bg-slate-800/40 flex items-center justify-center px-3 text-center text-xs text-subtext-color dark:text-slate-400">
                 Grafik tren otomatis aktif setelah penjualan CoreTax dicatat
               </div>
             )}
@@ -488,7 +474,7 @@ export default function Dashboard({
                 <span className="text-sm font-semibold text-subtext-color">Ton</span>
               </p>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-700 dark:text-warning-300 text-[11px] font-bold font-mono">
+            <span className="px-2 py-0.5 rounded-full bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/30 dark:border-warning-700 dark:text-warning-300 text-xs font-bold font-mono">
               {totalCapPct}%
             </span>
           </div>
@@ -512,7 +498,7 @@ export default function Dashboard({
                 );
               })}
             </div>
-            <p className="text-[11px] text-subtext-color dark:text-slate-400">
+            <p className="text-xs text-subtext-color dark:text-slate-400">
               Beras Jadi: <strong className="font-mono">{(totalBeras / 1000).toFixed(1)} Ton</strong>{' '}
               • {inventory.length} Varian
             </p>
@@ -527,22 +513,22 @@ export default function Dashboard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-heading-3 font-bold text-slate-900 dark:text-white">
-                Arus Kas Kilang &amp; Penjualan
+                Transaksi Kilang &amp; Penjualan
               </h3>
               <p className="text-caption text-subtext-color dark:text-slate-400">
                 {isSampleChart
-                  ? 'Contoh proyeksi — otomatis terisi saat transaksi CoreTax dicatat'
-                  : 'Perbandingan uang masuk (penjualan) vs keluar (gabah & biaya)'}
+                  ? 'Data CoreTax belum tersedia'
+                  : 'Nilai transaksi tercatat, termasuk yang belum lunas'}
               </p>
             </div>
             <div className="flex items-center gap-4 text-caption font-semibold">
               <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
                 <span className="w-2.5 h-2.5 rounded-full bg-brand-500" />
-                Uang Masuk
+                Penjualan
               </span>
               <span className="inline-flex items-center gap-1.5 text-subtext-color dark:text-slate-400">
                 <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
-                Uang Keluar
+                Pembelian & biaya
               </span>
             </div>
           </div>
@@ -658,7 +644,7 @@ export default function Dashboard({
                     className="text-brand-600 dark:text-brand-400 transition-all duration-500"
                   />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                <span className="absolute inset-0 flex items-center justify-center text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white">
                   {settlementPct}%
                 </span>
               </div>
@@ -698,7 +684,7 @@ export default function Dashboard({
                         <p className="text-caption-bold text-slate-900 dark:text-white truncate">
                           {bill.supplier_name}
                         </p>
-                        <p className="text-[11px] text-subtext-color dark:text-slate-400 truncate">
+                        <p className="text-xs text-subtext-color dark:text-slate-400 truncate">
                           {bill.due_date
                             ? `Jatuh tempo ${String(bill.due_date).slice(0, 10)}`
                             : bill.item_name || 'Pembelian Gabah'}
@@ -764,7 +750,7 @@ export default function Dashboard({
                     <p className="text-caption-bold text-slate-900 dark:text-white">
                       Pile {p.id} • {p.type || 'GKG'}
                     </p>
-                    <p className="text-[11px] font-mono tabular-nums text-subtext-color dark:text-slate-400">
+                    <p className="text-xs font-mono tabular-nums text-subtext-color dark:text-slate-400">
                       {weight.toLocaleString('id-ID')} kg
                     </p>
                   </div>
@@ -813,7 +799,7 @@ export default function Dashboard({
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="border-b border-neutral-100 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-subtext-color dark:text-slate-400">
+                  <tr className="border-b border-neutral-100 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-subtext-color dark:text-slate-400">
                     <th className="py-2.5 pr-3">Pihak / Aktivitas</th>
                     <th className="py-2.5 px-3">Kategori</th>
                     <th className="py-2.5 px-3">Tanggal</th>
@@ -838,7 +824,7 @@ export default function Dashboard({
                       </td>
                       <td className="py-3 px-3">
                         <span
-                          className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                          className={`inline-flex px-2 py-0.5 rounded-full border text-xs font-bold ${
                             badgeStyles[tx.statusTone]
                           }`}
                         >

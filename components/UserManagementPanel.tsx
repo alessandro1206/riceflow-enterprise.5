@@ -303,7 +303,7 @@ export default function UserManagementPanel() {
                         {u.username}
                       </p>
                       <span
-                        className={`inline-block mt-0.5 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${
+                        className={`inline-block mt-0.5 px-2 py-0.5 rounded-full border text-xs font-bold uppercase tracking-wider ${
                           ROLE_PILLS[u.role] || ROLE_PILLS.operator
                         }`}
                       >

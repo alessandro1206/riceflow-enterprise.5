@@ -6,7 +6,7 @@ import { API_BASE, getAuthHeaders } from '../config';
 const generateNoSj = () =>
   `SJ-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
 
-export default function TradingPanel({ state, setState }: { state: any; setState: any }) {
+export default function TradingPanel({ state, setState, syncReady = true }: { state: any; setState: any; syncReady?: boolean }) {
   const [syncToCoreTax, setSyncToCoreTax] = useState(true);
   const [syncBanner, setSyncBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -34,6 +34,10 @@ export default function TradingPanel({ state, setState }: { state: any; setState
 
   const handleSaveAndPrint = async () => {
     if (saving) return;
+    if (!formData.customer.trim() || !formData.items.some(it => computeItemKg(it) > 0) || formData.items.some(it => !Number.isFinite(Number(it.qty)) || Number(it.qty) <= 0 || !it.name.trim())) {
+      setSyncBanner({ type: 'error', text: 'Isi pelanggan dan jumlah barang yang valid sebelum menyimpan.' });
+      return;
+    }
     setSaving(true);
     try {
       const currentNoSj = formData.noSj;
@@ -97,7 +101,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
               });
             }
           } catch {
-            // Keep print & local state sync working cleanly even if backend is offline
+            setSyncBanner({ type: 'error', text: 'CoreTax tidak dapat dihubungi. Tinjau transaksi sebelum mencoba lagi.' });
           }
         }
       }
@@ -171,7 +175,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 print:block">
         {/* Calendar */}
         <div className="xl:col-span-12 print:hidden">
-          <TradingCalendar state={state} setState={setState} />
+          <TradingCalendar state={state} setState={setState} syncReady={syncReady} />
         </div>
 
         {/* Left: Form Input */}
@@ -181,7 +185,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
               <Lucide.Truck className="w-5 h-5 text-brand-600" />
               Data Pengiriman
             </h3>
-            <span className="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 text-[11px] font-mono font-bold">
+            <span className="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 dark:bg-brand-900/30 dark:border-brand-800 dark:text-brand-300 text-xs font-mono font-bold">
               {formData.noSj}
             </span>
           </div>
@@ -393,7 +397,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
                 <p className="text-xs font-bold text-slate-600">
                   Pabrik Penggilingan Padi &amp; Perdagangan Beras
                 </p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-xs text-slate-400">
                   Komis RT 01/RW 03, Desa Wonosobo, Kec. Srono, Banyuwangi | Telp: (0333) 631858
                 </p>
               </div>
@@ -407,7 +411,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
 
           <div className="grid grid-cols-2 gap-6 mb-6">
             <div>
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
                 Tujuan / Pelanggan:
               </p>
               <p className="text-lg font-bold text-slate-900">
@@ -511,7 +515,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
           </div>
 
           <div className="mt-6 pt-3 border-t border-neutral-200 text-center">
-            <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-widest">
+            <p className="text-xs text-slate-400 font-semibold uppercase tracking-widest">
               Barang yang sudah dibeli tidak dapat ditukar atau dikembalikan tanpa perjanjian.
             </p>
           </div>

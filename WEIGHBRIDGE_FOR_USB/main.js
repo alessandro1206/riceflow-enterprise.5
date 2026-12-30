@@ -9,7 +9,7 @@ const { spawn } = require('child_process');
 
 // Load local .env file without extra dependencies
 function loadLocalEnv() {
-  const envPath = path.join(__dirname, '.env');
+  const envPath = path.join(app.isPackaged ? app.getPath('userData') : __dirname, '.env');
   if (!fs.existsSync(envPath)) return;
   const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
   for (const line of lines) {
@@ -508,6 +508,9 @@ function registerIpcHandlers() {
           res.on('end', () => {
             if (aborted) return;
             const buffer = Buffer.concat(data);
+            if (buffer.length < 4 || buffer[0] !== 255 || buffer[1] !== 216 || buffer[2] !== 255) {
+              reject(new Error('Respons kamera bukan JPEG. Periksa layanan snapshot dan port HTTP Dahua.')); return;
+            }
             sendLog(`Snapshot Berhasil! (${(buffer.length / 1024).toFixed(1)} KB)`);
             resolve(`data:image/jpeg;base64,${buffer.toString('base64')}`);
           });
@@ -696,98 +699,22 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('run-local-ai', async (_event, input) => {
-    sendLog('Memulai Gemini AI ALPR...');
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) {
-        sendLog('Error: GEMINI_API_KEY belum diset di environment/.env');
-        return { success: false, error: 'GEMINI_API_KEY not configured' };
-      }
+      const plate = await require('./recognition.cjs').verifyPlate(input);
+      return { success: true, plate };
+    } catch (err) { return { success:false, error:err.message }; }
+  });
 
-      const rawImage = typeof input === 'string' ? input : input?.imageBase64 || '';
-      const mimeMatch = rawImage.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,/i);
-      const mimeType = mimeMatch
-        ? mimeMatch[1].toLowerCase().replace('image/jpg', 'image/jpeg')
-        : 'image/jpeg';
-      const base64Data = rawImage.includes('base64,') ? rawImage.split('base64,')[1] : rawImage;
-      if (!base64Data) {
-        return { success: false, error: 'No image data provided' };
-      }
-
-      const url =
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
-      const requestBody = {
-        contents: [
-          {
-            parts: [
-              {
-                text: 'Anda adalah sistem ALPR (Automated License Plate Recognition) untuk plat nomor Indonesia. Ekstrak nomor plat dari gambar ini. HANYA kembalikan teks nomor plat (contoh: B 1234 ABC). Jangan tambahkan teks lain.',
-              },
-              {
-                inline_data: {
-                  mime_type: mimeType,
-                  data: base64Data,
-                },
-              },
-            ],
-          },
-        ],
-      };
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(requestBody),
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        sendLog(`Gemini API Error: ${response.status} - ${errorText.slice(0, 300)}`);
-        return { success: false, error: `Gemini API Error: ${response.status}` };
-      }
-
-      const data = await response.json();
-      const plateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!plateText) {
-        sendLog('Gemini AI: Tidak ada plat yang ditemukan.');
-        return { success: false, error: 'No plate recognized in image.', engine: 'Gemini-2.5-Flash' };
-      }
-
-      const plate = plateText.replace(/\r?\n/g, ' ').trim();
-      sendLog(`Gemini AI Berhasil: ${plate}`);
-
+  ipcMain.handle('confirm-plate', async (_event, input) => {
+    const plate = require('./recognition.cjs').normalize(input?.plate);
+    if (!plate) return { success:false, error:'Periksa format plat kendaraan.' };
+    try {
       const webhookUrl = process.env.WEIGHBRIDGE_API_URL;
       const webhookKey = process.env.WEIGHBRIDGE_API_KEY;
-      const rawGross = typeof input === 'object' && input !== null ? Number(input.gross || 0) : 0;
-      const rawTare = typeof input === 'object' && input !== null ? Number(input.tare || 0) : 0;
-      const gross = Number.isFinite(rawGross) && rawGross >= 0 ? rawGross : 0;
-      const tare = Number.isFinite(rawTare) && rawTare >= 0 ? rawTare : 0;
-
-      const readingAgeMs = Date.now() - latestScaleReading.updatedAt;
-      const hasFreshStableScale =
-        latestScaleReading.updatedAt > 0 &&
-        readingAgeMs < SCALE_FRESHNESS_MS &&
-        latestScaleReading.stable &&
-        latestScaleReading.weight > 0;
-
-      let net = 0;
-      if (typeof input === 'object' && input !== null && input.net !== undefined && input.net !== '') {
-        const parsedNet = Number(input.net);
-        net = Number.isFinite(parsedNet) && parsedNet >= 0 ? parsedNet : 0;
-      } else if (gross > 0 && tare >= 0 && gross >= tare) {
-        net = gross - tare;
-      } else if (hasFreshStableScale) {
-        net = latestScaleReading.weight;
-      } else if (latestScaleReading.weight > 0) {
-        sendLog(
-          'Peringatan: Pembacaan timbangan tidak stabil atau sudah kedaluwarsa (>10 detik); berat netto dikirim sebagai 0 (pending_weight).'
-        );
-      }
-
+      const {id,gross,tare}=input;
+      const net=Number(input.net);
+      if(![gross,tare,net].every(n=>Number.isFinite(n)&&n>=0&&n<=500000)||tare>gross||(gross>0&&Math.abs(gross-tare-net)>0.0051))
+        return {success:false,error:'Periksa kembali bruto, tara dan netto.'};
       let webhookSent = false;
       let webhookStatus = null;
       let webhookError = null;
@@ -798,8 +725,8 @@ function registerIpcHandlers() {
           gross,
           tare,
           net,
-          scale_stable: hasFreshStableScale,
-          status: net > 0 ? 'completed' : 'pending_weight',
+          id,
+          status: net > 0 ? 'pending_review' : 'pending_weight',
         };
 
         try {
@@ -821,8 +748,8 @@ function registerIpcHandlers() {
             // keep text preview
           }
 
-          if (!webhookRes.ok) {
-            webhookError = `HTTP ${webhookRes.status}`;
+          if (!webhookRes.ok || parsedBody?.success!==true || parsedBody.id!==id) {
+            webhookError = parsedBody?.error || 'ERP belum mengonfirmasi nomor bukti. HTTP '+webhookRes.status;
             sendLog(
               `Error Webhook Cloud (HTTP ${webhookRes.status}): ${
                 typeof parsedBody === 'string'
@@ -846,15 +773,12 @@ function registerIpcHandlers() {
         success: true,
         plate,
         weight: net,
-        score: 0.99,
-        method: 'Gemini-2.5-Flash',
-        model: 'gemini-2.5-flash',
         webhookSent,
         webhookStatus,
         webhookError,
       };
     } catch (err) {
-      sendLog(`Gemini AI Error: ${err.message}`);
+      sendLog('Pengiriman ERP gagal.');
       return { success: false, error: err.message };
     }
   });

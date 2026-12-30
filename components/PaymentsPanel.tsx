@@ -144,7 +144,7 @@ export default function PaymentsPanel() {
       {/* 3-Card KPI Strip */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white dark:bg-slate-900 rounded-lg border border-neutral-border dark:border-slate-800 p-5 shadow-sm space-y-1.5">
-          <p className="text-[11px] font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider">
+          <p className="text-xs font-bold text-subtext-color dark:text-slate-400 uppercase tracking-wider">
             Total Tagihan Belum Bayar
           </p>
           <p className="text-heading-1 font-bold font-mono tabular-nums text-slate-900 dark:text-white">
@@ -162,7 +162,7 @@ export default function PaymentsPanel() {
               : 'bg-white border-neutral-border dark:bg-slate-900 dark:border-slate-800'
           }`}
         >
-          <p className="text-[11px] font-bold text-error-700 dark:text-error-400 uppercase tracking-wider">
+          <p className="text-xs font-bold text-error-700 dark:text-error-400 uppercase tracking-wider">
             Sudah Lewat Jatuh Tempo
           </p>
           <p className="text-heading-1 font-bold font-mono tabular-nums text-error-600 dark:text-error-400">
@@ -180,7 +180,7 @@ export default function PaymentsPanel() {
               : 'bg-white border-neutral-border dark:bg-slate-900 dark:border-slate-800'
           }`}
         >
-          <p className="text-[11px] font-bold text-warning-800 dark:text-warning-300 uppercase tracking-wider">
+          <p className="text-xs font-bold text-warning-800 dark:text-warning-300 uppercase tracking-wider">
             Jatuh Tempo H-1
           </p>
           <p className="text-heading-1 font-bold font-mono tabular-nums text-warning-700 dark:text-warning-300">
@@ -231,12 +231,12 @@ export default function PaymentsPanel() {
                     {p.supplier_name}
                   </span>
                   {p.is_overdue && (
-                    <span className="px-2 py-0.5 bg-error-50 border border-error-200 text-error-700 dark:bg-error-900/40 dark:border-error-800 dark:text-error-300 text-[11px] font-bold rounded-full">
+                    <span className="px-2 py-0.5 bg-error-50 border border-error-200 text-error-700 dark:bg-error-900/40 dark:border-error-800 dark:text-error-300 text-xs font-bold rounded-full">
                       LEWAT TEMPO
                     </span>
                   )}
                   {p.is_urgent && !p.is_overdue && (
-                    <span className="px-2 py-0.5 bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/40 dark:border-warning-800 dark:text-warning-300 text-[11px] font-bold rounded-full">
+                    <span className="px-2 py-0.5 bg-warning-50 border border-warning-300 text-warning-800 dark:bg-warning-900/40 dark:border-warning-800 dark:text-warning-300 text-xs font-bold rounded-full">
                       H-1
                     </span>
                   )}
@@ -359,7 +359,7 @@ export default function PaymentsPanel() {
                 </p>
               </div>
               <div className="shrink-0 text-left md:text-right">
-                <p className="text-[11px] text-subtext-color dark:text-slate-400 uppercase font-bold tracking-wider">
+                <p className="text-xs text-subtext-color dark:text-slate-400 uppercase font-bold tracking-wider">
                   Kekurangan
                 </p>
                 <p className="text-heading-2 font-bold font-mono tabular-nums text-warning-700 dark:text-warning-300">
