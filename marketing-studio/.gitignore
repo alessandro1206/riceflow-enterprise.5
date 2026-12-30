@@ -1,0 +1,8 @@
+.env*
+Projects/
+__pycache__/
+*.gguf
+*.log
+engine/
+*.part
+.venv/

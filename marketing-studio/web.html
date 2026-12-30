@@ -1,0 +1,35 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RiceFlow • Studio</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><header><div class="wrap bar"><div class="brand"><svg width="32" height="36" viewBox="0 0 32 36" fill="currentColor"><path d="M15 34Q3 30 3 18Q15 20 15 34M17 34Q29 30 29 18Q17 20 17 34M15 22Q4 19 4 8Q15 10 15 22M17 22Q28 19 28 8Q17 10 17 22M16 14Q8 7 16 0Q24 7 16 14"/></svg>RiceFlow <span>Studio</span></div><nav><button id="home" class="active">Studio</button><button id="compose">Editor</button><button id="library">Proyek</button></nav><small id="network">Menghubungkan…</small></div></header>
+<main class="wrap" hidden><div class="line"><div><div class="eyebrow">BUMI MAS &nbsp; / &nbsp; MARKETING</div><h1 id="heading">Dasbor kreatif</h1></div><button class="outline" id="plan">▦ &nbsp; Planner 30 hari</button></div>
+<section id="board">
+<div class="hero"><div class="intro"><div class="eyebrow">INSPIRASI HARI INI</div><h2 id="ideaTitle">Dari karung ke meja</h2><p id="ideaNote"></p><button id="useIdea">Buka di editor ↗</button> <button id="shuffle">Ide lain ⟳</button></div>
+<svg viewBox="0 0 550 270" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+<rect width="550" height="270" fill="#f6d9a2"/><circle cx="356" cy="98" r="68" fill="#ee7943"/>
+<path d="M0 177L165 47L255 126L290 99L430 180L535 98L570 150V275H0" fill="#b9b071"/>
+<path d="M0 190Q140 90 300 156T590 100V270H0" fill="#65815b"/>
+<path d="M0 149Q128 113 320 198T580 185V280H0" fill="#264f3e"/>
+<path d="M550 142Q298 145 148 264L110 280H550" fill="#d2ac52"/>
+<g stroke="#f9dea3" stroke-width="3" fill="none"><path d="M550 150Q310 151 150 280"/><path d="M550 164Q345 167 198 280"/><path d="M550 178Q380 183 246 280"/><path d="M550 192Q415 199 294 280"/><path d="M550 206Q450 215 342 280"/><path d="M550 220Q485 231 390 280"/><path d="M550 234Q520 247 438 280"/><path d="M550 248Q555 263 486 280"/></g>
+<g fill="#113d32"><path d="M0 196Q144 178 360 278H0"/><path d="M413 148V82H422V148M395 85Q415 39 441 85Q428 75 419 86Q404 77 395 85"/><path d="M135 190V134H210V194M120 137L170 101L225 137"/></g>
+<g fill="#ffdf95"><rect x="154" y="148" width="15" height="22"/><rect x="184" y="148" width="12" height="12"/></g>
+<g stroke="#183f32" stroke-width="3" fill="none"><path d="M220 29Q229 28 235 38Q240 27 252 27M266 47Q274 46 279 54Q284 46 293 46"/></g></svg></div>
+<div class="metrics"><div><span>Poster</span><strong id="posters">–</strong></div><div><span>Video</span><strong id="reels">–</strong></div><div><span>Planner</span><strong id="plans">–</strong></div><div><span>Mesin penulis</span><strong id="engine">Template</strong></div></div>
+<div class="row"><h2>Pilih arah kreatif</h2><small>Statistik dari 60 proyek terbaru</small></div>
+<div class="ideas"><button data-idea="0"><b>01 &nbsp; Cerita merek</b><strong>Di balik sebutir beras</strong><span>Film pendek ↗</span></button><button data-idea="1"><b>02 &nbsp; Interaksi</b><strong>Tim sambal atau kecap?</strong><span>Polling menu ↗</span></button><button data-idea="2"><b>03 &nbsp; Edukasi</b><strong>Baca label dalam 12 detik</strong><span>Tutorial ↗</span></button></div>
+</section><div id="workspace" hidden><section class="panel"><div class="row"><h2>Brief kreatif</h2><select id="mode" aria-label="Mesin"><option value="online" disabled>Online · perlu token</option><option value="no" selected>Template</option><option value="yes" disabled>AI lokal · belum terpasang</option></select></div>
+<div class="pair"><label>Merek<input id="brand" maxlength="30" value="Beras Busur"></label><label>Ide konten<select id="theme"></select></label></div>
+<div class="pair"><label>Audiens<select id="audiens"><option>Keluarga</option><option>Anak kos</option><option>Pemilik restoran</option><option>Pedagang beras</option></select></label><label>Gaya<select id="gaya"><option>Sinematik</option><option>Lucu</option><option>Informatif</option><option>Hangat</option></select></label></div>
+<label>Tujuan<select id="tujuan"><option>Kenalkan merek</option><option>Ajak komentar</option><option>Edukasi produk</option><option>Undang pertanyaan</option></select></label>
+<label>Topik & fakta produk<textarea id="topic" maxlength="1500" rows="2">Dari kemasan ke meja makan keluarga</textarea></label>
+<p id="privacy"></p><button class="green full" id="generate">Buat naskah & caption &nbsp; →</button>
+<div class="row divider"><h2>Naskah & caption</h2><button id="copy">Salin</button></div>
+<textarea id="text" maxlength="20000" rows="11" placeholder="Buat draf atau tulis naskah sendiri." aria-label="Naskah"></textarea>
+<p id="hint">Periksa fakta produk sebelum mengunggah. Publikasi manual.</p></section>
+<section class="panel preview"><div class="row"><h2>Pratinjau</h2><small>Instagram &nbsp; 4 : 5</small></div>
+<div id="stage"><img alt="Poster Instagram" id="picture"></div>
+<label>Judul poster<input id="title" maxlength="80" value="Dari karung ke meja"></label>
+<div class="row"><label class="upload" for="photo" id="photoName">＋ Pilih foto</label><input type="file" id="photo" accept="image/jpeg,image/webp,image/png"><button id="remove">Ilustrasi</button></div>
+<div class="pair"><button id="poster" class="outline">Poster PNG</button><button id="video" class="green">Video 9:16</button></div>
+<p>Video tanpa suara · 12 detik · Foto atau ilustrasi</p><div id="links"></div></section></div><div id="list" hidden></div></main>
+<div id="notice" role="status" hidden></div>
+<dialog id="gate"><form id="auth"><h2>RiceFlow Studio</h2><label>Kode sesi dari komputer<input id="code" autocomplete="off" required></label><button class="green full">Masuk</button><p id="err"></p></form></dialog></body></html>
