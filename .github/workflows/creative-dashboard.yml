@@ -1,0 +1,30 @@
+name: Creative dashboard
+on:
+  push:
+    branches: [riceflow-marketing-studio]
+  pull_request:
+    paths: ['marketing-studio/**', '.github/workflows/creative-dashboard.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: marketing-studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt playwright
+      - run: python -m unittest -v
+      - run: python -m playwright install --with-deps chromium
+      - run: python browser_check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-previews
+          path: marketing-studio/dashboard-*.png
+          if-no-files-found: ignore
