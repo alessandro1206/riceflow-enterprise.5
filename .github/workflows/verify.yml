@@ -1,0 +1,21 @@
+name: RiceFlow verification
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [riceflow-modernization-2026-12-30]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run check
+      - run: npm run build
