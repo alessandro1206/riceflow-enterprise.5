@@ -10,3 +10,22 @@ test('plate validation and refusal of uncertain readings',async()=>{
  assert.equal(await reader.recognize('data:image/jpeg;base64,/9j/AAAA',{GEMINI_API_KEY:'fake'},mock),'B 123 A');
  await assert.rejects(reader.recognize('data:image/jpeg;base64,/9j/AAAA',{GEMINI_API_KEY:'fake'},async()=>new Response('',{status:429})),/429/);
 });
+test('require agreement on every character before filling the plate',async()=>{
+ const input={imageBase64:'data:image/jpeg;base64,/9j/AAAA',contrastBase64:'data:image/jpeg;base64,/9j/BBBB'};
+ const env={GEMINI_API_KEY:'fake'};
+ const read=async(second,readable=true)=>{
+   const seen=[];
+   const plate=await reader.verifyPlate(input,env,async(url,opts)=>{
+     seen.push(JSON.parse(opts.body).contents[0].parts[1].inlineData.data);
+     const result=seen.length===1?{plate:'L 1805 BO',readable:true}:{plate:second,readable};
+     return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(result)}]}}]});
+   });
+   assert.deepEqual(seen,['/9j/AAAA','/9j/BBBB']);
+   return plate;
+ };
+ assert.equal(await read('l1805bo'),'L 1805 BO');
+ await assert.rejects(read('L 1806 BO'),/berbeda/);
+ await assert.rejects(read('L 1805 BQ'),/berbeda/);
+ await assert.rejects(read('L 1805 BO',false),/belum jelas/);
+ await assert.rejects(read('L I805 BO'),/belum jelas/);
+});

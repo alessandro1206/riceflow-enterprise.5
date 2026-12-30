@@ -700,7 +700,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('run-local-ai', async (_event, input) => {
     try {
-      const plate = await require('./recognition.cjs').recognize(input?.imageBase64);
+      const plate = await require('./recognition.cjs').verifyPlate(input);
       return { success: true, plate };
     } catch (err) { return { success:false, error:err.message }; }
   });

@@ -9,7 +9,7 @@ test('Dahua still, crop, review and local photo isolation',async({page})=>{
     const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,1920,1080);
     ctx.fillStyle='black';ctx.font='100px monospace';ctx.fillText('P 1234 AB',500,600);
     return c.toDataURL('image/jpeg');
-   },runLocalAI:async({imageBase64})=>{const img=new Image();img.src=imageBase64;await img.decode();window.calls.push(img.width);return {success:true,plate:'P 1234 AB'}},
+   },runLocalAI:async({imageBase64,contrastBase64})=>{if(!contrastBase64||imageBase64===contrastBase64)throw Error('missing contrast image');const img=new Image();img.src=imageBase64;await img.decode();window.calls.push(img.width);return {success:true,plate:'P 1234 AB'}},
    confirmPlate:async p=>{window.calls.push(p.plate);return {webhookSent:true,webhookStatus:202}},
    startLiveFeed:async()=>({success:true,url:'http://127.0.0.1:9876'}),stopLiveFeed:async()=>{}};
  });
@@ -26,6 +26,11 @@ test('Dahua still, crop, review and local photo isolation',async({page})=>{
  await page.screenshot({path:'test-results/weighbridge.png',fullPage:true});
  await q('alpr-plate').fill('P 1234 AC');page.once('dialog',d=>d.accept());await q('confirm').click();
  await expect(q('confirm')).toBeDisabled();expect(await page.evaluate(()=>window.calls[1])).toBe('P 1234 AC');
+ await q('btn-snapshot').click();
+ await page.evaluate(()=>{window.previousRead=window.electronAPI.runLocalAI;window.electronAPI.runLocalAI=async()=>({success:false,error:'Dua hasil berbeda.'})});
+ await q('btn-run-ai').click();await expect(q('alpr-status')).toContainText('berbeda');
+ await expect(q('alpr-plate')).toHaveValue('');await expect(q('confirm')).toBeDisabled();
+ await page.evaluate(()=>{window.electronAPI.runLocalAI=window.previousRead});
  await q('btn-live-toggle').click();await expect(q('btn-run-ai')).toBeDisabled();await expect(q('alpr-plate')).toHaveValue('');
  const img=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1]);
  await q('input-local-photo').setInputFiles({name:'test.png',mimeType:'image/png',buffer:Buffer.from(img,'base64')});

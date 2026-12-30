@@ -284,12 +284,21 @@
   plate.oninput=controls;
   els.btnRunAi.onclick=()=>task(async()=>{
     if(!photo||!api)return;
-    plate.value='';status.textContent='Membaca plat dengan Gemini…';
+    plate.value='';status.textContent='Memeriksa dua versi foto dengan Gemini…';
     const {x,y,width,height}=box||{x:0,y:0,width:canvas.width,height:canvas.height};
     const out=document.createElement('canvas'),scale=Math.min(1,2560/Math.max(width,height));
     out.width=Math.round(width*scale);out.height=Math.round(height*scale);
     out.getContext('2d').drawImage(photo,x,y,width,height,0,0,out.width,out.height);
-    const r=await api.runLocalAI({imageBase64:out.toDataURL('image/jpeg',0.96)});
+    const imageBase64=out.toDataURL('image/jpeg',0.96);
+    const contrast=document.createElement('canvas');
+    const zoom=Math.max(1,Math.min(3,960/out.width,720/out.height));
+    contrast.width=Math.round(out.width*zoom);
+    contrast.height=Math.round(out.height*zoom);
+    const mono=contrast.getContext('2d');
+    mono.imageSmoothingQuality='high';
+    mono.filter='grayscale(100%) contrast(125%)';
+    mono.drawImage(out,0,0,contrast.width,contrast.height);
+    const r=await api.runLocalAI({imageBase64,contrastBase64:contrast.toDataURL('image/jpeg',0.96)});
     if(!r?.success)throw Error(r?.error||'Plat tidak terbaca.');
     plate.value=r.plate;status.textContent=local?'Uji selesai. Foto lokal tidak dikirim ke ERP.':'Cocokkan plat dengan foto. Koreksi jika perlu sebelum mengirim.';
   });
