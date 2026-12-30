@@ -6,7 +6,7 @@ import { API_BASE, getAuthHeaders } from '../config';
 const generateNoSj = () =>
   `SJ-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
 
-export default function TradingPanel({ state, setState }: { state: any; setState: any }) {
+export default function TradingPanel({ state, setState, syncReady = true }: { state: any; setState: any; syncReady?: boolean }) {
   const [syncToCoreTax, setSyncToCoreTax] = useState(true);
   const [syncBanner, setSyncBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -175,7 +175,7 @@ export default function TradingPanel({ state, setState }: { state: any; setState
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 print:block">
         {/* Calendar */}
         <div className="xl:col-span-12 print:hidden">
-          <TradingCalendar state={state} setState={setState} />
+          <TradingCalendar state={state} setState={setState} syncReady={syncReady} />
         </div>
 
         {/* Left: Form Input */}

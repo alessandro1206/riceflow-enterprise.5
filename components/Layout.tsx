@@ -127,6 +127,8 @@ export default function Layout({ children, activeTab, setActiveTab, darkMode, se
   const search = useRef<HTMLInputElement>(null);
   const allItems = NAV_ITEMS.flatMap(section => section.items).filter(item => item.roles.includes(role));
   const selected = allItems.find(item => item.id === activeTab);
+  const mobileIds = role==='operator'?['dashboard','production','ask-riceflow']:role==='kasir'?['dashboard','trading','payments']:['dashboard','production','trading'];
+  const mobileItems = mobileIds.map(id=>allItems.find(item=>item.id===id)).filter((item):item is NavItem=>Boolean(item));
   const openSearch = useCallback(() => {
     setQuery('');
     if (!modal.current?.open) modal.current?.showModal();
@@ -205,6 +207,11 @@ export default function Layout({ children, activeTab, setActiveTab, darkMode, se
           <div className="rf-content">{children}</div>
         </main>
       </div>
+      <nav className="rf-phone-nav print:hidden" aria-label="Navigasi utama ponsel">
+        {mobileItems.map(item=><button type="button" key={item.id} aria-current={activeTab===item.id?'page':undefined}
+          aria-label={item.label} onClick={()=>selectTab(item.id)}>{item.icon}<span>{item.shortLabel}</span></button>)}
+        <button type="button" onClick={openSearch} aria-label="Semua modul"><Lucide.LayoutGrid size={20}/><span>Modul</span></button>
+      </nav>
       <dialog ref={modal} className="rf-command print:hidden" aria-label="Cari modul RiceFlow" onClick={e => { if (e.target === modal.current) modal.current?.close(); }}>
         <div className="rf-command-inner">
           <div className="rf-command-search"><Lucide.Search size={21}/><input ref={search} aria-label="Cari modul" value={query} placeholder="Cari produksi, tagihan, laporan…" onChange={e=>setQuery(e.target.value)}

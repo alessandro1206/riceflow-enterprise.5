@@ -225,7 +225,7 @@ export default function App() {
         <ProductionPanel state={state} setState={setState} />
       )}
       {effectiveTab === 'trading' && canAccessTab('trading') && (
-        <TradingPanel state={state} setState={setState} />
+        <TradingPanel state={state} setState={setState} syncReady={status === 'saved'} />
       )}
       {effectiveTab === 'accounting' && canAccessTab('accounting') && <AccountingPanel />}
       {effectiveTab === 'core_finance' && canAccessTab('core_finance') && <CoreFinancePanel />}

@@ -1,3 +1,4 @@
+import { listGoogleCalendar, publishGoogleCalendar, mutateGoogleCalendar } from './google-calendar.js';
 const VALID_ROLES = new Set(['admin', 'manager', 'operator', 'kasir']);
 const ALLOWED_BRAND_IMAGE_KEYS = new Set([
   'logoCrest',
@@ -976,6 +977,40 @@ async function handleApiRequest(request, env, path) {
     const results = await env.DB.batch(stmts);
     if (!results[0]?.meta?.changes) return jsonResponse(request, env, path, { error: 'Perubahan bersamaan terdeteksi.' }, 409);
     return jsonResponse(request, env, path, { success: true }, 200, { 'X-RiceFlow-Revision': await stateRevision(serialized) });
+  }
+
+  // Shared Google calendar: only users with access to the logistics module.
+  if (path === '/api/calendar/google/events' && method === 'GET') {
+    const auth = await requireAuth(request, env, path, ['admin', 'manager', 'kasir']);
+    if (!auth.ok) return auth.response;
+    const params = new URL(request.url).searchParams;
+    const result = await listGoogleCalendar(env, params.get('from'), params.get('to'));
+    return jsonResponse(request, env, path, result.data, result.status);
+  }
+  if (path === '/api/calendar/google/sync' && method === 'POST') {
+    const auth = await requireAuth(request, env, path, ['admin', 'manager', 'kasir']);
+    if (!auth.ok) return auth.response;
+    const {tooLarge,data} = await readJsonBody(request);
+    if (tooLarge) return jsonResponse(request, env, path, {error:'Payload terlalu besar.'},413);
+    if (!data) return jsonResponse(request, env, path, {error:'Format JSON tidak valid.'},400);
+    const result = await publishGoogleCalendar(env, data.ids);
+    return jsonResponse(request, env, path, result.data, result.status);
+  }
+
+  const googleEventMatch = path.match(/^\/api\/calendar\/google\/events\/([^/]+)$/);
+  if ((path === '/api/calendar/google/events' && method === 'POST') ||
+      (googleEventMatch && (method === 'PUT' || method === 'DELETE'))) {
+    const auth = await requireAuth(request, env, path, ['admin', 'manager', 'kasir']);
+    if (!auth.ok) return auth.response;
+    const {tooLarge,data} = await readJsonBody(request);
+    if (tooLarge) return jsonResponse(request, env, path, {error:'Payload terlalu besar.'},413);
+    if (!data) return jsonResponse(request, env, path, {error:'Format JSON tidak valid.'},400);
+    let id = null;
+    try { id = googleEventMatch ? decodeURIComponent(googleEventMatch[1]) : null; } catch {
+      return jsonResponse(request, env, path, {error:'ID acara tidak valid.'},400);
+    }
+    const result = await mutateGoogleCalendar(env, method, id, data);
+    return jsonResponse(request, env, path, result.data, result.status);
   }
 
   // ------------------------------------------

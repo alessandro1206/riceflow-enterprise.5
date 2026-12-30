@@ -84,3 +84,12 @@ test('only configured origins receive CORS access',async()=>{
   const unlisted=await request('/api/state',{method:'OPTIONS',headers:{Origin:'https://riceflow-enterprise-unlisted.vercel.app'}});
   assert.equal(unlisted.headers.get('Access-Control-Allow-Origin'),null);
 });
+
+test('Google calendar requires logistics permissions',async()=>{
+  const {request,token}=setup();
+  const url='/api/calendar/google/events?from=2026-12-01&to=2027-01-01';
+  const allowed=await request(url);
+  assert.equal(allowed.status,200);assert.equal((await allowed.json()).configured,false);
+  const denied=await request(url,{},token('staff','operator'));
+  assert.equal(denied.status,403);
+});
