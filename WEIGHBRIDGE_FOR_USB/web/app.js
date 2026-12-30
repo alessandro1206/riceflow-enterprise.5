@@ -62,7 +62,8 @@
   function updateAutoNet() {
     const gross = Number(els.inputGross.value);
     const tare = Number(els.inputTare.value);
-    if (Number.isFinite(gross) && Number.isFinite(tare) && gross > 0 && tare >= 0 && gross >= tare) {
+    els.inputNet.value='';
+    if (els.inputTare.value!=='' && Number.isFinite(gross) && Number.isFinite(tare) && gross > 0 && tare >= 0 && gross >= tare) {
       els.inputNet.value = String(Number((gross - tare).toFixed(2)));
     }
   }
@@ -209,7 +210,12 @@
     els.btnRunAi.disabled=!api||busy||!photo||sent;
     $('confirm').disabled=!api||busy||!plate.value.trim()||local||sent||state.liveFeedActive;
   }
+  let receiptId=crypto.randomUUID();
   function resetFrame(){
+    if(sent){
+      receiptId=crypto.randomUUID();
+      els.inputGross.value=els.inputTare.value=els.inputNet.value='';
+    }
     photo=null;box=null;origin=null;local=false;sent=false;plate.value='';
     state.currentSnapshotDataUrl='';canvas.classList.add('hidden');canvas.width=1;
     clearPreviewImage();source.textContent='Belum ada foto';status.textContent='Ambil foto atau ketik plat.';controls();
@@ -304,14 +310,15 @@
   });
   $('confirm').onclick=()=>task(async()=>{
     if(!api||local||sent||state.liveFeedActive)return;
-    const input={plate:plate.value.trim().toUpperCase(),gross:Number(els.inputGross.value),tare:Number(els.inputTare.value),net:els.inputNet.value.trim()};
-    if(!window.confirm('Kirim '+input.plate+' ke ERP? Periksa kembali data timbangan.'))return;
+    const input={id:receiptId,plate:plate.value.trim().toUpperCase(),gross:Number(els.inputGross.value),tare:Number(els.inputTare.value),net:els.inputNet.value.trim()};
+    if(input.gross>0 && (!els.inputTare.value.trim()||!input.net))throw Error('Lengkapi tara dan netto terlebih dahulu.');
+    if(!window.confirm('Kirim '+input.plate+' · '+(Number(input.net)>0?input.net+' kg':'berat tertunda')+' ke ERP untuk ditinjau?'))return;
     const r=await api.confirmPlate(input);
     if(!r?.webhookSent)throw Error(r?.error||r?.webhookError||'ERP belum dikonfigurasi.');
-    sent=true;status.textContent=r.webhookStatus===202?'Plat diterima. Berat masih tertunda.':'Data diterima ERP.';
+    sent=true;status.textContent=r.webhookStatus===202?'Plat diterima. Berat masih tertunda.':'Tersimpan di Finance → Timbangan. Belum dibukukan.';
   });
   $('new-record').onclick=()=>task(async()=>{
-    await stop();resetFrame();els.inputGross.value=els.inputTare.value=els.inputNet.value='';
+    await stop();resetFrame();receiptId=crypto.randomUUID();els.inputGross.value=els.inputTare.value=els.inputNet.value='';
   });
   controls();
   els.btnClearLogs.addEventListener('click', () => {

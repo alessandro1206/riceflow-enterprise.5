@@ -3,7 +3,7 @@ import * as Lucide from 'lucide-react';
 import { API_BASE, getAuthHeaders } from '../config';
 
 export default function CoreFinancePanel() {
-  const [tab, setTab] = useState<'laba_rugi' | 'pembelian' | 'penjualan' | 'biaya'>('laba_rugi');
+  const [tab, setTab] = useState<'laba_rugi' | 'pembelian' | 'penjualan' | 'biaya' | 'timbangan'>('laba_rugi');
   const [purchases, setPurchases] = useState<any[]>([]);
   const [sales, setSales] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
@@ -303,6 +303,7 @@ export default function CoreFinancePanel() {
     { id: 'laba_rugi' as const, label: 'Laba Rugi (Live)', icon: <Lucide.BarChart3 className="w-4 h-4" /> },
     { id: 'pembelian' as const, label: 'Buku Pembelian', icon: <Lucide.ShoppingCart className="w-4 h-4" /> },
     { id: 'penjualan' as const, label: 'Buku Penjualan', icon: <Lucide.TrendingUp className="w-4 h-4" /> },
+    { id: 'timbangan' as const, label: 'Timbangan', icon: <Lucide.Scale className="w-4 h-4" /> },
     { id: 'biaya' as const, label: 'Buku Biaya', icon: <Lucide.Wallet className="w-4 h-4" /> },
   ];
 
@@ -369,6 +370,7 @@ export default function CoreFinancePanel() {
       </div>
 
       {/* LABA RUGI TAB */}
+      {tab === 'timbangan' && <WeightReceipts />}
       {tab === 'laba_rugi' && (
         <div className="space-y-6">
           {/* 3-Card KPI Strip */}
@@ -1101,4 +1103,31 @@ export default function CoreFinancePanel() {
       )}
     </div>
   );
+}
+
+type Receipt={id:string,plate:string,gross:number,tare:number,net:number,received_at:string};
+function WeightReceipts(){
+  const [rows,setRows]=useState<Receipt[]|null>(null);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch(API_BASE+'/api/finance/weighbridge',{headers:getAuthHeaders(),signal:controller.signal})
+      .then(async response=>{
+        if(!response.ok)throw Error();
+        const items=await response.json();
+        if(!Array.isArray(items))throw Error();
+        setRows(items);
+      }).catch(()=>{if(!controller.signal.aborted)setFailed(true)});
+    return ()=>controller.abort();
+  },[]);
+  return <section className="rounded-2xl border border-slate-200 p-5 space-y-4 dark:border-slate-700">
+    <h3 className="text-lg font-semibold">Bukti timbang terakhir</h3>
+    <p className="text-sm">Maksimal 100 bukti. Periksa berat dan dokumen sebelum mencatat pembelian atau penjualan secara manual.</p>
+    {failed?<p role="alert">Bukti gagal dimuat. Periksa koneksi dan migrasi database.</p>:!rows?<p>Memuat…</p>:rows.length===0?<p>Belum ada bukti timbang.</p>:rows.map(r=>
+      <article key={r.id} className="grid gap-3 sm:grid-cols-3 border-t border-slate-200 py-3 items-center">
+        <div><strong className="text-lg tracking-wide">{r.plate}</strong><p className="text-sm">{new Date(r.received_at.replace(' ','T')+'Z').toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})} WIB</p></div>
+        <p className="text-sm">Bruto {r.gross} kg · Tara {r.tare} kg</p>
+        <strong>{r.net>0?'Netto '+r.net.toLocaleString('id-ID')+' kg':'Menunggu berat'}</strong>
+      </article>)}
+  </section>
 }

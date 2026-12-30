@@ -1176,11 +1176,12 @@ async function handleApiRequest(request, env, path) {
   }
 
   if (path === '/api/finance/expenses') {
+    const legacy=async()=>Boolean(await env.DB.prepare("SELECT 1 FROM pragma_table_info('expenses') WHERE name='expense_date'").first());
     if (method === 'GET') {
       const auth = await requireAuth(request, env, path, ['admin', 'manager', 'kasir']);
       if (!auth.ok) return auth.response;
       const { results } = await env.DB.prepare(
-        'SELECT * FROM expenses ORDER BY date DESC, id DESC'
+        await legacy() ? 'SELECT id,expense_date AS date,category,description,payment_source AS payment_type,amount FROM expenses ORDER BY expense_date DESC,id DESC' : 'SELECT * FROM expenses ORDER BY date DESC, id DESC'
       ).all();
       return jsonResponse(request, env, path, results || []);
     }
@@ -1211,7 +1212,9 @@ async function handleApiRequest(request, env, path) {
       const paymentType = String(data.payment_type || 'Tunai').slice(0, 50);
       const nowIso = new Date().toISOString();
 
-      const inserted = await env.DB.prepare(
+      const inserted = await legacy() ? await env.DB.prepare(
+        'INSERT INTO expenses(id,expense_date,category,description,payment_source,amount,recipient_name,logged_by) VALUES(?,?,?,?,?,?,?,?) RETURNING id,expense_date AS date,category,description,payment_source AS payment_type,amount'
+      ).bind(crypto.randomUUID(),nowIso,category,description,paymentType,amount,String(data.recipient_name || '').slice(0,150),auth.user.username).first() : await env.DB.prepare(
         'INSERT INTO expenses (date, category, description, payment_type, amount) VALUES (?, ?, ?, ?, ?) RETURNING *'
       )
         .bind(nowIso, category, description, paymentType, amount)
@@ -1546,123 +1549,29 @@ async function handleApiRequest(request, env, path) {
     if (tooLarge) return jsonResponse(request, env, path, { error: 'Payload terlalu besar.' }, 413);
     if (!data) return jsonResponse(request, env, path, { error: 'Format JSON tidak valid.' }, 400);
 
-    const netWeight = safeNumber(data.net, { min: 0, max: 500_000, defaultValue: 0 });
-    if (netWeight === null) {
-      return jsonResponse(request, env, path, { error: 'Nilai berat bersih (net) tidak valid.' }, 400);
+    const {id,plate,gross,tare,net}=data;
+    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/i.test(id)||
+      typeof plate!=='string'||!/^[A-Z]{1,2} [1-9]\d{0,3}(?: [A-Z]{1,3})?$/.test(plate)||
+      ![gross,tare,net].every(n=>Number.isFinite(n)&&n>=0&&n<=500000)||
+      gross<tare || (gross>0 && Math.abs(gross-tare-net)>0.0051)){
+      return jsonResponse(request,env,path,{error:'Periksa ID, nomor plat, bruto, tara dan netto.'},400);
     }
-
-    const nowIso = new Date().toISOString();
-    if (netWeight <= 0) {
-      const action = 'Weighbridge Plate Logged (Pending Weight)';
-      const details = `Payload received with net_weight=${netWeight}kg: ${JSON.stringify(data).slice(0, 500)}`;
-      await env.DB.prepare('INSERT INTO ai_logs (timestamp, action, details) VALUES (?, ?, ?)')
-        .bind(nowIso, action, details)
-        .run();
-      return jsonResponse(
-        request,
-        env,
-        path,
-        { success: true, action_taken: action, details },
-        202
-      );
+    // A retry after a network timeout must not create a second receipt.
+    const saved=await env.DB.prepare(
+      'INSERT INTO weighbridge_intake(id,plate,gross,tare,net) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING'
+    ).bind(id,plate,gross,tare,net).run();
+    if(!saved.meta.changes){
+      const same=await env.DB.prepare('SELECT id FROM weighbridge_intake WHERE id=? AND plate=? AND gross=? AND tare=? AND net=?')
+        .bind(id,plate,gross,tare,net).first();
+      if(!same)return jsonResponse(request,env,path,{error:'ID sudah tersimpan dengan data berbeda.'},409);
     }
-
-    if (!env.GEMINI_API_KEY) {
-      return jsonResponse(
-        request,
-        env,
-        path,
-        { success: false, error: 'GEMINI_API_KEY belum dikonfigurasi.' },
-        500
-      );
-    }
-
-    const safePayloadSnippet = JSON.stringify(data).slice(0, 2000);
-    const prompt =
-      `You are the RiceFlow Automated Parsing AI.\n` +
-      `A truck has just weighed in. Payload: ${safePayloadSnippet}\n\n` +
-      `Determine if this is a Purchase of Gabah from a Supplier, or a Sale of Beras to a Customer.\n` +
-      `Return ONLY valid JSON with: {"transaction_type":"Purchase"|"Sale","party_name":"string","item_name":"string","net_weight_kg":${netWeight},"estimated_price_per_kg":7000}`;
-
-    const aiRes = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': env.GEMINI_API_KEY,
-        },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-        signal: AbortSignal.timeout(15000),
-      }
-    );
-
-    if (!aiRes.ok) {
-      return jsonResponse(request, env, path, { success: false, error: 'Gemini Failed' }, 502);
-    }
-
-    const aiJson = await aiRes.json().catch(() => null);
-    const rawText = aiJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const cleaned = rawText
-      .trim()
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-
-    let parsed;
-    try {
-      parsed = JSON.parse(cleaned);
-    } catch {
-      return jsonResponse(
-        request,
-        env,
-        path,
-        { success: false, error: 'AI returned invalid JSON' },
-        422
-      );
-    }
-
-    const txType = parsed?.transaction_type;
-    const qty = safeNumber(parsed?.net_weight_kg, { min: 0.0001, max: 500_000, defaultValue: netWeight });
-    const price = safeNumber(parsed?.estimated_price_per_kg, { min: 0, max: 1_000_000, defaultValue: 0 });
-    if (qty === null || price === null) {
-      return jsonResponse(request, env, path, { success: false, error: 'Invalid parsed weight/price' }, 422);
-    }
-    const total = Math.round(qty * price * 100) / 100;
-    const partyName = String(parsed?.party_name || 'Unknown').trim().slice(0, 100) || 'Unknown';
-
-    if (txType === 'Purchase') {
-      const itemName = String(parsed?.item_name || 'Gabah').trim().slice(0, 100) || 'Gabah';
-      await env.DB.prepare(
-        "INSERT INTO purchases (date, supplier_name, item_name, qty_kg, price_per_kg, total_amount, payment_status) VALUES (?, ?, ?, ?, ?, ?, 'DP')"
-      )
-        .bind(nowIso, partyName, itemName, qty, price, total)
-        .run();
-      const action = 'Automated Purchase Saved';
-      const details = `Supplier: ${partyName}, Qty: ${qty}kg, Total: Rp${total.toLocaleString('id-ID')}`;
-      await env.DB.prepare('INSERT INTO ai_logs (timestamp, action, details) VALUES (?, ?, ?)')
-        .bind(nowIso, action, details)
-        .run();
-      return jsonResponse(request, env, path, { success: true, action_taken: action, details });
-    }
-
-    if (txType === 'Sale') {
-      const brandName = String(parsed?.item_name || 'Beras Premium').trim().slice(0, 100) || 'Beras Premium';
-      await env.DB.prepare(
-        "INSERT INTO sales (date, customer_name, brand_name, total_kg, price_per_kg, total_amount, payment_status) VALUES (?, ?, ?, ?, ?, ?, 'Piutang')"
-      )
-        .bind(nowIso, partyName, brandName, qty, price, total)
-        .run();
-      const action = 'Automated Sale Saved';
-      const details = `Customer: ${partyName}, Qty: ${qty}kg, Total: Rp${total.toLocaleString('id-ID')}`;
-      await env.DB.prepare('INSERT INTO ai_logs (timestamp, action, details) VALUES (?, ?, ?)')
-        .bind(nowIso, action, details)
-        .run();
-      return jsonResponse(request, env, path, { success: true, action_taken: action, details });
-    }
-
-    return jsonResponse(request, env, path, { success: false, error: 'Unclassified transaction_type' }, 422);
+    return jsonResponse(request,env,path,{success:true,id,status:net>0?'pending_review':'pending_weight'},net>0?200:202);
+  }
+  if(method==='GET'&&path==='/api/finance/weighbridge'){
+    const auth=await requireAuth(request,env,path,['admin','manager','kasir']);
+    if(!auth.ok)return auth.response;
+    const rows=await env.DB.prepare('SELECT id,plate,gross,tare,net,received_at FROM weighbridge_intake ORDER BY received_at DESC,rowid DESC LIMIT 100').all();
+    return jsonResponse(request,env,path,rows.results);
   }
 
   return jsonResponse(request, env, path, { error: 'Endpoint tidak ditemukan.' }, 404);

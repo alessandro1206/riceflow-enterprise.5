@@ -28,7 +28,7 @@ function setup() {
       catch(e){sqlite.exec('ROLLBACK');throw e;}
     }
   };
-  const env={DB:db,JWT_SECRET_KEY:'local-test-secret-not-production',CORS_ORIGINS:'https://approved.example'};
+  const env={DB:db,WEIGHBRIDGE_API_KEY:'test-only',JWT_SECRET_KEY:'local-test-secret-not-production',CORS_ORIGINS:'https://approved.example'};
   function token(user='admin',role='admin',expiry=Math.floor(Date.now()/1000)+3600){
     const enc = value => Buffer.from(JSON.stringify(value)).toString('base64url');
     const unsigned=enc({alg:'HS256',typ:'JWT'})+'.'+enc({sub:user,role,exp:expiry});
@@ -92,4 +92,34 @@ test('Google calendar requires logistics permissions',async()=>{
   assert.equal(allowed.status,200);assert.equal((await allowed.json()).configured,false);
   const denied=await request(url,{},token('staff','operator'));
   assert.equal(denied.status,403);
+});
+
+test('receipts are validated, retry-safe and never booked as sales or purchases',async()=>{
+ const {sqlite,request,token}=setup();
+ const data={id:crypto.randomUUID(),plate:'L 1812 CXD',gross:7000,tare:3000,net:4000};
+ const post=(fields={},key='test-only')=>request('/api/webhooks/weighbridge',{method:'POST',headers:{'X-API-KEY':key,'Content-Type':'application/json'},body:JSON.stringify({...data,...fields})});
+ assert.equal((await post({},'wrong')).status,401);
+ assert.equal((await post({plate:'AEEDF'})).status,400);
+ assert.equal((await post({net:7000})).status,400);
+ assert.equal((await post()).status,200);
+ assert.equal((await post()).status,200);
+ assert.equal((await post({plate:'B 1 A'})).status,409);
+ assert.equal((await post({id:crypto.randomUUID(),net:0,gross:0,tare:0})).status,202);
+ const url='/api/finance/weighbridge';
+ assert.equal((await request(url,{},token('staff','operator'))).status,403);
+ const rows=await (await request(url)).json();
+ assert.equal(rows.length,2);
+ assert.equal(rows.find(r=>r.id===data.id).net,4000);
+ for(const table of ['sales','purchases'])assert.equal(sqlite.prepare('select count(*) c from '+table).get().c,0);
+});
+for(const legacy of [true,false])test('expense round trip legacy='+legacy,async()=>{
+ const {sqlite,request}=setup();
+ if(legacy)sqlite.exec('DROP TABLE expenses;CREATE TABLE expenses(id TEXT PRIMARY KEY,expense_date TEXT NOT NULL,category TEXT NOT NULL,amount REAL NOT NULL,payment_source TEXT NOT NULL,recipient_name TEXT NOT NULL,description TEXT,logged_by TEXT NOT NULL)');
+ const url='/api/finance/expenses';
+ const res=await request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount:12000,description:'test',payment_type:'Transfer'})});
+ assert.equal(res.status,201);
+ const [entry]=await (await request(url)).json();
+ assert.ok(entry.date);
+ assert.equal(entry.payment_type,'Transfer');
+ assert.equal(entry.amount,12000);
 });

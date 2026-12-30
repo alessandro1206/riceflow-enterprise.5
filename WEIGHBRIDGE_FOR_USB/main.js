@@ -711,32 +711,10 @@ function registerIpcHandlers() {
     try {
       const webhookUrl = process.env.WEIGHBRIDGE_API_URL;
       const webhookKey = process.env.WEIGHBRIDGE_API_KEY;
-      const rawGross = typeof input === 'object' && input !== null ? Number(input.gross || 0) : 0;
-      const rawTare = typeof input === 'object' && input !== null ? Number(input.tare || 0) : 0;
-      const gross = Number.isFinite(rawGross) && rawGross >= 0 ? rawGross : 0;
-      const tare = Number.isFinite(rawTare) && rawTare >= 0 ? rawTare : 0;
-
-      const readingAgeMs = Date.now() - latestScaleReading.updatedAt;
-      const hasFreshStableScale =
-        latestScaleReading.updatedAt > 0 &&
-        readingAgeMs < SCALE_FRESHNESS_MS &&
-        latestScaleReading.stable &&
-        latestScaleReading.weight > 0;
-
-      let net = 0;
-      if (typeof input === 'object' && input !== null && input.net !== undefined && input.net !== '') {
-        const parsedNet = Number(input.net);
-        net = Number.isFinite(parsedNet) && parsedNet >= 0 ? parsedNet : 0;
-      } else if (gross > 0 && tare >= 0 && gross >= tare) {
-        net = gross - tare;
-      } else if (hasFreshStableScale) {
-        net = latestScaleReading.weight;
-      } else if (latestScaleReading.weight > 0) {
-        sendLog(
-          'Peringatan: Pembacaan timbangan tidak stabil atau sudah kedaluwarsa (>10 detik); berat netto dikirim sebagai 0 (pending_weight).'
-        );
-      }
-
+      const {id,gross,tare}=input;
+      const net=Number(input.net);
+      if(![gross,tare,net].every(n=>Number.isFinite(n)&&n>=0&&n<=500000)||tare>gross||(gross>0&&Math.abs(gross-tare-net)>0.0051))
+        return {success:false,error:'Periksa kembali bruto, tara dan netto.'};
       let webhookSent = false;
       let webhookStatus = null;
       let webhookError = null;
@@ -747,8 +725,8 @@ function registerIpcHandlers() {
           gross,
           tare,
           net,
-          scale_stable: hasFreshStableScale,
-          status: net > 0 ? 'completed' : 'pending_weight',
+          id,
+          status: net > 0 ? 'pending_review' : 'pending_weight',
         };
 
         try {
@@ -770,8 +748,8 @@ function registerIpcHandlers() {
             // keep text preview
           }
 
-          if (!webhookRes.ok) {
-            webhookError = `HTTP ${webhookRes.status}`;
+          if (!webhookRes.ok || parsedBody?.success!==true || parsedBody.id!==id) {
+            webhookError = parsedBody?.error || 'ERP belum mengonfirmasi nomor bukti. HTTP '+webhookRes.status;
             sendLog(
               `Error Webhook Cloud (HTTP ${webhookRes.status}): ${
                 typeof parsedBody === 'string'
